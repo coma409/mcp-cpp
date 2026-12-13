@@ -1050,7 +1050,7 @@ const util::ArgSpec<ListDirArgs>& kListDirArgs() {
 }
 
 ExecResult run_list_dir(const Call& call, const ListDirArgs& a) {
-    auto wp = util::make_workspace_path_checked(a.root, "list_dir", bounds(call));
+    auto wp = util::make_readable_dir_checked(a.root, "list_dir", bounds(call));
     if (!wp) return std::unexpected(std::move(wp.error()));
     std::error_code ec;
     if (!call.fs().stat(wp->path()).exists)

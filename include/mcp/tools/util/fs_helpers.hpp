@@ -39,10 +39,16 @@ struct Bounds {
     std::string           widen_hint;
     // Basename globs that file tools refuse to read (ToolState::private_names).
     std::vector<std::string> private_names;
+    // Subtrees no read or extra root reaches (ToolState::deny_roots). The
+    // workspace is not affected: it is the user's own project.
+    std::vector<fs::path> deny_roots;
 };
 
 // True when `p`'s filename matches one of b.private_names.
 [[nodiscard]] bool is_private(const fs::path& p, const Bounds& b);
+
+// True when the canonical `canon_target` is at or under one of b.deny_roots.
+[[nodiscard]] bool is_denied(const fs::path& canon_target, const Bounds& b);
 
 // A Bounds from the state's fields. An empty workspace means the cwd.
 [[nodiscard]] Bounds bounds_from(FileSystem& files, const fs::path& workspace,
@@ -207,6 +213,12 @@ void allow_read_root(const FileSystem& files, std::vector<fs::path>& roots, cons
 // under a read-allowlist root. Use ONLY in read-side tools (`read`).
 [[nodiscard]] std::expected<WorkspacePath, ToolError>
 make_readable_path_checked(std::string_view raw, std::string_view tool_name, const Bounds& b);
+
+// The read gate for a WALK (grep, glob, list_dir, ...): as above, and a root
+// outside the workspace may not contain a deny root, since the walk would
+// descend into it.
+[[nodiscard]] std::expected<WorkspacePath, ToolError>
+make_readable_dir_checked(std::string_view raw, std::string_view tool_name, const Bounds& b);
 
 // Promote an already-normalised path through the containment gate.
 // Useful when the caller composed a NormalizedPath itself (e.g.

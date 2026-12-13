@@ -195,8 +195,18 @@ bool is_within_workspace(const fs::path& target, const Bounds& b) {
     // Component-wise prefix check. Plain string startsWith would let
     // /home/user/project-other through when root is /home/user/project.
     if (path_at_or_under(canon_target, canon_root)) return true;
+    // An extra root is a grant beyond the project, so the host's deny list
+    // carves out of it.
     for (const auto& r : b.extra_roots)
-        if (path_at_or_under(canon_target, r)) return true;
+        if (path_at_or_under(canon_target, r)) return !is_denied(canon_target, b);
+    return false;
+}
+
+bool is_denied(const fs::path& canon_target, const Bounds& b) {
+    // The host passes each entry as written AND canonicalised (a symlinked
+    // ~/.ssh), so this is pure comparison: no disk access per check.
+    for (const auto& d : b.deny_roots)
+        if (path_at_or_under(canon_target, d)) return true;
     return false;
 }
 
@@ -229,7 +239,9 @@ bool is_read_allowlisted(const fs::path& target, const Bounds& b) {
     auto canon = b.files->canonical(target, ec);
     if (ec) return false;   // reads need the file to exist; no parent retry
     for (const auto& r : b.read_roots)
-        if (under_root(canon, r)) return true;
+        if (under_root(canon, r)) return !is_denied(canon, b);
+    for (const auto& r : b.extra_roots)   // writable is readable
+        if (under_root(canon, r)) return !is_denied(canon, b);
     return false;
 }
 
@@ -292,27 +304,52 @@ make_readable_path_checked(std::string_view raw, std::string_view tool_name, con
     // ("not under any skill directory") gave it nothing to correct with —
     // it either retried the same wrong path or gave up. Listing the
     // allowlisted roots turns the refusal into a one-shot redirect.
+    std::error_code dec;
+    const auto canon = b.files->canonical(p.path(), dec);
+    if (!dec && is_denied(canon, b))
+        return std::unexpected(ToolError::denied(std::format(
+            "{} refused: '{}' is masked (credentials and paths the sandbox hides "
+            "from commands). Ask the user for the value you need instead.",
+            tool_name, p.string())));
     std::string msg = "tool '" + std::string{tool_name} + "' refused: '"
         + p.string() + "' is outside the workspace root '"
-        + b.workspace.string() + "' and not under any skill "
-        "directory.";
+        + b.workspace.string() + "' and every readable directory.";
     {
-        if (!b.read_roots.empty()) {
-            msg += " Readable skill directories:";
-            for (const auto& r : b.read_roots) {
-                msg += ' ';
-                msg += r.string();
-                msg += ';';
-            }
+        if (!b.read_roots.empty() || !b.extra_roots.empty()) {
+            msg += " Also readable:";
+            for (const auto* list : {&b.read_roots, &b.extra_roots})
+                for (const auto& r : *list) {
+                    msg += ' ';
+                    msg += r.string();
+                    msg += ';';
+                }
             msg.back() = '.';
-            msg += " Use the exact directory listed (skills resolve "
-                   "against several roots — do not guess a sibling "
-                   "root).";
-        } else if (!b.widen_hint.empty()) {
+            msg += " Use the exact directory listed (do not guess a sibling root).";
+        }
+        if (!b.widen_hint.empty()) {
             msg += " " + b.widen_hint;
         }
     }
     return std::unexpected(ToolError::out_of_workspace(std::move(msg)));
+}
+
+// ── Checked read/write delegates ────────────────────────────────
+std::expected<WorkspacePath, ToolError>
+make_readable_dir_checked(std::string_view raw, std::string_view tool_name, const Bounds& b) {
+    auto wp = make_readable_path_checked(raw, tool_name, b);
+    if (!wp || b.deny_roots.empty()) return wp;
+    std::error_code ec;
+    const auto canon = b.files->canonical(wp->path(), ec);
+    if (ec || path_at_or_under(canon, b.workspace)) return wp;   // the project: as before
+    // A walk from a granted root would descend into what the deny list
+    // carves out of it (grep over ~ reaching ~/.ssh): refuse the walk.
+    for (const auto& d : b.deny_roots)
+        if (path_at_or_under(d, canon))
+            return std::unexpected(ToolError::denied(std::format(
+                "{} refused: '{}' contains '{}', which is masked (credentials the "
+                "sandbox hides from commands). Search a narrower directory.",
+                tool_name, wp->string(), d.string())));
+    return wp;
 }
 
 // ── Checked read/write delegates ────────────────────────────────

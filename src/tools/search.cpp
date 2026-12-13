@@ -79,7 +79,7 @@ std::expected<GlobArgs, ToolError> check_glob(GlobArgs a, const util::Bounds&) {
 }
 
 ExecResult run_glob(const Call& call, const GlobArgs& a) {
-    auto wp = util::make_workspace_path_checked(a.root, "glob", bounds(call));
+    auto wp = util::make_readable_dir_checked(a.root, "glob", bounds(call));
     if (!wp) return std::unexpected(std::move(wp.error()));
 
     const auto& pat = a.pattern;
@@ -248,7 +248,7 @@ check_find_definition_args(FindDefinitionArgs a, const util::Bounds&) {
 [[nodiscard]] bool have_rg(const Call& call, CallExec& exec);
 
 ExecResult run_find_definition(const Call& call, const FindDefinitionArgs& a, CallExec& exec) {
-    auto wp = util::make_workspace_path_checked(a.root, "find_definition", bounds(call));
+    auto wp = util::make_readable_dir_checked(a.root, "find_definition", bounds(call));
     if (!wp) return std::unexpected(std::move(wp.error()));
 
     std::string esc;
@@ -1592,7 +1592,7 @@ ExecResult run_grep(const Call& call, const GrepArgs& a, Exec* exec) {
     GrepArgs tidy = a;
     if (!a.root.empty() && a.root != ".")
         tidy.root = util::tidy_model_path(call.fs(), bounds(call), a.root).path;
-    auto wp = util::make_workspace_path_checked(tidy.root, "grep", bounds(call));
+    auto wp = util::make_readable_dir_checked(tidy.root, "grep", bounds(call));
     if (!wp) return std::unexpected(std::move(wp.error()));
     if (util::is_private(wp->path(), bounds(call)))
         return std::unexpected(ToolError::denied(

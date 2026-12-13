@@ -112,8 +112,17 @@ struct Proc {
 struct ToolState {
     // The workspace boundary (canonical). Empty: the process cwd at first use.
     std::filesystem::path workspace_root;
-    // Extra directories a read may reach (skills). Canonical, deduplicated.
+    // Extra directories a read may reach (skills, the host's sandbox "also
+    // readable" paths). Canonical, deduplicated.
     std::vector<std::filesystem::path> read_roots;
+    // Extra directories a call may read AND write, for the whole session
+    // (the host's sandbox "also writable" paths). Canonical.
+    std::vector<std::filesystem::path> write_roots;
+    // Carved out of every root above (never the workspace itself): what the
+    // host's sandbox masks for commands (~/.ssh, a user's deny list), so a
+    // grant of ~ never hands the file tools a key the shell can't see.
+    // Canonical where the path exists.
+    std::vector<std::filesystem::path> deny_roots;
     // What `~` in a path argument expands to. The host fills it ($HOME, or
     // %USERPROFILE% on Windows); empty leaves `~` literal.
     std::filesystem::path home;

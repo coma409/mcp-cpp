@@ -303,7 +303,7 @@ split_fields(std::string_view line, std::string_view delim) {
 }
 
 ExecResult run_extract(const Call& call, const ExtractArgs& a) {
-    auto wp = util::make_workspace_path_checked(a.root, "extract", bounds(call));
+    auto wp = util::make_readable_dir_checked(a.root, "extract", bounds(call));
     if (!wp) return std::unexpected(std::move(wp.error()));
     const fs::path root = wp->path();
 
@@ -541,7 +541,7 @@ std::expected<AggregateArgs, ToolError> check_aggregate(AggregateArgs a, const u
 }
 
 ExecResult run_aggregate(const Call& call, const AggregateArgs& a) {
-    auto wp = util::make_workspace_path_checked(a.root, "aggregate", bounds(call));
+    auto wp = util::make_readable_dir_checked(a.root, "aggregate", bounds(call));
     if (!wp) return std::unexpected(std::move(wp.error()));
     const fs::path root = wp->path();
 
