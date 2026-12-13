@@ -208,6 +208,14 @@ public:
 struct SubagentRequest {
     std::string prompt;
     std::string agent_type;   // "explorer" | "reviewer" | … | "general"
+    // Continue an earlier subagent (its report named this id) instead of
+    // starting a new one: it keeps everything it read and did, so a
+    // follow-up is a short message, not the task again. Empty = new run.
+    std::string session_id;
+    // Model for a NEW run (exact id from the host's catalogue); empty = the
+    // host's configured choice for this agent type. A resumed run keeps its
+    // model, so the host rejects model together with session_id.
+    std::string model;
 };
 
 class SubagentRunner {

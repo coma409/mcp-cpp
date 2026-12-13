@@ -244,6 +244,8 @@ namespace {
 struct TaskArgs {
     std::string prompt;
     std::string agent_type = "general";
+    std::string session_id;
+    std::string model;
     std::string display_description;
 };
 }  // namespace
@@ -267,14 +269,25 @@ void register_task_tool(Shells& sh, const std::shared_ptr<SubagentRunner>& runne
         arg(&TaskArgs::prompt, "prompt", "Complete, self-contained task description.")
             .required("task: `prompt` is required."),
         arg(&TaskArgs::agent_type, "agent_type", type_desc).suggest(std::move(types)),
+        arg(&TaskArgs::session_id, "session_id",
+            "Continue the subagent whose report gave this id (it keeps its context): "
+            "send only the follow-up, e.g. what it left unfinished. Omit for a new one."),
+        arg(&TaskArgs::model, "model",
+            "Model for a new subagent, only when the user asks for one. Omit to use "
+            "the configured model for this agent type. Not allowed with session_id."),
         arg(&TaskArgs::display_description, "display_description",
             "One-line summary shown in the UI. Optional."),
     });
     sh.add(
         "task",
-        "Spawn an autonomous subagent to complete a self-contained task in "
-        "isolation (own context window). It returns ONE condensed report; give "
-        "a complete, unambiguous prompt with all the context it needs.",
+        "Spawn an autonomous subagent with its own context window. It returns ONE "
+        "report, which starts with its outcome and a session_id. It does not see "
+        "this conversation: put every file path, requirement and constraint in "
+        "`prompt`. Delegate self-contained work that needs several steps (a broad "
+        "search, a review, an implementation slice with its own files); do a one- "
+        "or two-call lookup yourself. Parallel subagents must not edit the same "
+        "files. If a report says `partial`, continue that subagent with its "
+        "session_id and say what remains, instead of starting over.",
         spec->schema(),
         EffectSet{Effect::ReadFs, Effect::Net},
         spec_body(spec, [runner](const Call& call, const TaskArgs& a) -> mcp::cap::Result {
@@ -283,6 +296,8 @@ void register_task_tool(Shells& sh, const std::shared_ptr<SubagentRunner>& runne
             SubagentRequest req;
             req.prompt     = a.prompt;
             req.agent_type = a.agent_type;
+            req.session_id = a.session_id;
+            req.model      = a.model;
             bool is_error = false;
             std::string report = runner->run(call, req, is_error);
             return is_error ? mcp::cap::Result::error(report)
