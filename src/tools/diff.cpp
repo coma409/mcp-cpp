@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // diff.cpp — unified-diff engine over Myers' algorithm (util/myers.hpp, the
-// same one agentty's src/diff/diff.cpp uses). compute + render_unified only;
+// same one xibe's src/diff/diff.cpp uses). compute + render_unified only;
 // apply_accepted is a host-UI concern and stays in the host.
 
 #include "diff.hpp"

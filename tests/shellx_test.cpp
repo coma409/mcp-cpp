@@ -65,7 +65,7 @@ TEST_CASE("shellx guard refuses catastrophic commands") {
 
 TEST_CASE("shellx guard allows legitimate look-alikes") {
     const char* cmds[] = {
-        "rm -rf build", "rm -rf ./build", "rm -rf /tmp/agentty-test",
+        "rm -rf build", "rm -rf ./build", "rm -rf /tmp/xibe-test",
         "rm -rf ~/projects/foo/build", "rm -rf node_modules dist", "echo 'rm -rf /'",
         "grep -rn 'rm -rf /' src", "git commit -m 'guard against rm -rf /'",
         "find . -name '*.o' -delete", "find . -type f -name '*.tmp' -exec rm -f {} +",
@@ -77,7 +77,7 @@ TEST_CASE("shellx guard allows legitimate look-alikes") {
         "gdb -q -batch -ex run --args ./a", "emacs --batch -l x.el",
         "tmux show -gv allow-passthrough", "command -v tmux", "man tmux | col -b | grep x",
         "echo 'bt' | gdb -q -p 1", "g++ -o /tmp/sh x.cpp && /tmp/sh",
-        "rm -rf ~/.cache/agentty", "echo 'dd if=/dev/zero of=/dev/sda'",
+        "rm -rf ~/.cache/xibe", "echo 'dd if=/dev/zero of=/dev/sda'",
     };
     for (const char* c : cmds) {
         INFO("cmd: ", c);

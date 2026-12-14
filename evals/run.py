@@ -23,19 +23,19 @@ ROOT = HERE.parent
 def find_binary():
     # The CTest integration builds a self-contained stdio server exposing the
     # full toolset and points us at it. This is the CI path.
-    if srv := os.environ.get("AGENTTY_EVAL_SERVER"):
+    if srv := os.environ.get("XIBE_EVAL_SERVER"):
         return [srv]
-    # Manual runs can point at a full agentty binary instead.
-    if env := os.environ.get("AGENTTY_BIN"):
+    # Manual runs can point at a full xibe binary instead.
+    if env := os.environ.get("XIBE_BIN"):
         return [env, "mcp-serve"]
     for cand in [
-        ROOT.parent / "build" / "agentty",
+        ROOT.parent / "build" / "xibe",
         ROOT / "build-tests" / "tests" / "mcp_eval_server",
         ROOT / "build" / "tests" / "mcp_eval_server",
     ]:
         if cand.exists():
-            return [str(cand), "mcp-serve"] if cand.name == "agentty" else [str(cand)]
-    sys.exit("no server binary found; set AGENTTY_EVAL_SERVER or AGENTTY_BIN")
+            return [str(cand), "mcp-serve"] if cand.name == "xibe" else [str(cand)]
+    sys.exit("no server binary found; set XIBE_EVAL_SERVER or XIBE_BIN")
 
 
 def rpc(binary, workspace, calls):
@@ -50,7 +50,7 @@ def rpc(binary, workspace, calls):
             "params": {"name": tool, "arguments": args}}))
     cmd = list(binary)
     if binary[-1] == "mcp-serve":
-        # agentty: -w <dir> mcp-serve
+        # xibe: -w <dir> mcp-serve
         cmd = binary[:-1] + ["-w", str(workspace), "mcp-serve"]
     else:
         # eval_server: -w <dir>

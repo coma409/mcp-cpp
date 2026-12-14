@@ -2,7 +2,7 @@
 //
 // diff.hpp — INTERNAL. A small self-contained unified-diff engine for the
 // edit/write tools' inline diff output and FileChange line counts. Ported
-// from agentty's diff domain (Myers-style LCS hunking). No I/O.
+// from xibe's diff domain (Myers-style LCS hunking). No I/O.
 
 #pragma once
 

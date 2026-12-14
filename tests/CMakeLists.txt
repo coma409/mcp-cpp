@@ -121,7 +121,7 @@ if(PYTHON3_EXECUTABLE)
         COMMAND ${PYTHON3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/../evals/run.py)
     set_tests_properties(tool_evals PROPERTIES
-        ENVIRONMENT "AGENTTY_EVAL_SERVER=$<TARGET_FILE:mcp_eval_server>")
+        ENVIRONMENT "XIBE_EVAL_SERVER=$<TARGET_FILE:mcp_eval_server>")
     # The bytes on disk after edit / apply_patch / write / replace: line
     # endings, BOM, batch semantics, ReDoS guards. Seconds to run.
     add_test(NAME edit_cases

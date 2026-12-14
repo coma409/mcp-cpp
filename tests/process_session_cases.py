@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Drive process_start / process_poll / process_stop through one long-lived
-`agentty mcp-serve` and check output, ids, stop and reaping.
+`xibe mcp-serve` and check output, ids, stop and reaping.
 
-    process_cases.py AGENTTY
+    process_cases.py XIBE
 """
 import json, os, subprocess, sys, tempfile, time
 

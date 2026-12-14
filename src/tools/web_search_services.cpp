@@ -6,7 +6,7 @@
 // Every request shape and every response path below was checked against the
 // vendor's own documentation, and the key-less ones against a live reply. The
 // evidence (and the things that are deliberately NOT here because their
-// schema could not be verified) is written up in the agentty repository's
+// schema could not be verified) is written up in the xibe repository's
 // research notes for this change; the one-line version sits next to each
 // builder.
 

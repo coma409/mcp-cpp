@@ -149,7 +149,7 @@ A `CapabilityProvider` is the single seam. `LocalProvider` backs in-process
 C++ closures (the host's own tools); a host adds its own providers for
 anything else — a remote MCP server it connects to, an RPC service, a
 database — by implementing one interface. The agent **cannot tell them
-apart**, which is the point. (agentty's `mcp::Connection` is such a provider:
+apart**, which is the point. (xibe's `mcp::Connection` is such a provider:
 an MCP server over stdio or HTTP, run on the host's own threads.)
 
 A `Registry` fans N providers into one surface: it presents the union of their
@@ -317,7 +317,7 @@ int main() {
 A client is an engine plus `ClientHandlers` for the server's callbacks.
 `request<M>` gives a frame to send and an id; the matching `Completed` comes
 back out of `step()` when the reply arrives. `examples/client_example.cpp`
-waits for each one on a single thread; a real host (agentty) runs the engine
+waits for each one on a single thread; a real host (xibe) runs the engine
 on its own reader and writer tasks.
 
 ## Build

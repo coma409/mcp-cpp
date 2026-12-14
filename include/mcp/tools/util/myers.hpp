@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 // myers.hpp — Myers' O((N+M)·D) line diff (the algorithm git and GNU diff
-// use), header-only so agentty's diff and mcp-cpp's can share one copy.
+// use), header-only so xibe's diff and mcp-cpp's can share one copy.
 //
 // Replaces an O(N·M) LCS table. On a 2,000-line file with a one-line edit
 // the table did 4M cell updates and touched 16 MB (the page faults were most

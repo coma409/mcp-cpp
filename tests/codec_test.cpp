@@ -360,7 +360,7 @@ TEST_CASE("codec cache uses non-destructible storage") {
     // A by-value `static const Codec<T>` registers one with atexit, and a
     // thread still running at exit can then read freed std::functions.
     // The cache lives in jsonrpc-cpp now; mcp re-exports it. Look for the
-    // sibling checkout (agentty's third_party/) and skip when it isn't there.
+    // sibling checkout (xibe's third_party/) and skip when it isn't there.
     const std::filesystem::path header =
         std::filesystem::path(__FILE__).parent_path() / ".." / ".." / "jsonrpc-cpp"
                                        / "include" / "jsonrpc" / "codec.hpp";

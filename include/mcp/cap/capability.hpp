@@ -104,7 +104,7 @@ struct Request {
     // provider that remembers what it has shown someone keys on this.
     std::string reader = {};
     // Trailers the host wants on any commit this call makes, e.g.
-    // "Co-authored-by: agentty (model) <noreply@agentty.org>". Empty = none.
+    // "Co-authored-by: xibe (model) <noreply@xibe.ai>". Empty = none.
     std::vector<std::string> commit_trailers = {};
     // The tools the model can call or load in the request this call came
     // from (a host that plans its tool list per turn). Advice a tool gives

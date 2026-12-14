@@ -1,7 +1,7 @@
 add_executable(mcp_server_example server_example.cpp)
 target_link_libraries(mcp_server_example PRIVATE mcp::mcp)
 
-# A host that only needs the servers (agentty, for its e2e tests) turns the
+# A host that only needs the servers (xibe, for its e2e tests) turns the
 # client off: it starts its own process, which is the host's job there.
 option(MCP_BUILD_CLIENT_EXAMPLE "Build the stdio client example" ON)
 

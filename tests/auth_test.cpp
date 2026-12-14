@@ -110,7 +110,7 @@ TEST_CASE("auth") {
 
     // ── DCR request has SEP-837 application_type=native ───────────────────
     {
-        Json body = registration_request("agentty", "http://127.0.0.1:8976/callback",
+        Json body = registration_request("xibe", "http://127.0.0.1:8976/callback",
                                          {"mcp:tools"});
         CHECK(body["application_type"] == "native");        // SEP-837
         CHECK(body["token_endpoint_auth_method"] == "none"); // public + PKCE
@@ -125,9 +125,9 @@ TEST_CASE("auth") {
 
     // ── CIMD client (2026-07-28 preferred) ───────────────────────────────
     {
-        auto c = cimd_client("https://agentty.dev/mcp-client.json", "https://as.ex");
+        auto c = cimd_client("https://xibe.dev/mcp-client.json", "https://as.ex");
         CHECK(c.is_cimd);
-        CHECK(c.client_id == "https://agentty.dev/mcp-client.json");
+        CHECK(c.client_id == "https://xibe.dev/mcp-client.json");
         CHECK(c.issuer == "https://as.ex");
         bool threw = false;
         try { cimd_client("http://insecure/x", "https://as.ex"); }
@@ -141,7 +141,7 @@ TEST_CASE("auth") {
     as.authorization_endpoint = "https://as.ex/authorize";
     as.token_endpoint = "https://as.ex/token";
     as.authorization_response_iss_supported = true;   // RFC 9207
-    ClientRegistration client = cimd_client("https://agentty.dev/c.json", "https://as.ex");
+    ClientRegistration client = cimd_client("https://xibe.dev/c.json", "https://as.ex");
 
     AuthSession sess = begin(as, client, "http://127.0.0.1:8976/callback",
                              "https://api.ex/mcp",

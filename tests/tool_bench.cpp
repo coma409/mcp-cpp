@@ -15,7 +15,7 @@
 // found by running this and asking why a number was large. Keep it working.
 //
 // Numbers on this machine (12 cores, warm page cache, Release) at the time
-// the read/outline work landed, over the agentty tree:
+// the read/outline work landed, over the xibe tree:
 //
 //     read, 250-line window of a 898 KiB file ....  0.31 ms  (was 1.66)
 //     outline, 187 KiB .cpp ......................  4.59 ms  (was 7.45)

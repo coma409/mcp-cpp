@@ -1,4 +1,4 @@
-// date_server.cpp — a tiny MCP plugin for agentty (built with mcp-cpp).
+// date_server.cpp — a tiny MCP plugin for xibe (built with mcp-cpp).
 //
 // Gives the model something it can't know on its own: the current date &
 // time. Two tools:
@@ -7,7 +7,7 @@
 //   • days_between    — whole days from one YYYY-MM-DD date to another
 //                       (signed; b - a).
 //
-// Build + install: see README.md in this directory. Run agentty and ask
+// Build + install: see README.md in this directory. Run xibe and ask
 // "what day is it?" — the model calls mcp__date__current_date.
 
 #include <mcp/mcp.hpp>
@@ -123,7 +123,7 @@ int main() {
         });
     }
 
-    // Serve until agentty closes stdin: one line in, the engine stepped, the
+    // Serve until xibe closes stdin: one line in, the engine stepped, the
     // replies out. mcp-cpp has no transport of its own; this loop is it.
     Engine engine;
     std::string line;

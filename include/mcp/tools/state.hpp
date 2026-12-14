@@ -12,7 +12,7 @@
 //
 //   None of it is a static. ToolState is plain data. The host decides how
 //   it is shared: it implements StateAccess, whose with() runs a function on
-//   the state with whatever exclusion the host uses (agentty: a
+//   the state with whatever exclusion the host uses (xibe: a
 //   maya::guarded). Tool bodies never hold the state across I/O — they copy
 //   out what they need, work, then write back.
 //

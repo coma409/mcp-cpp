@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 # mcp-cpp ran no CI of its own, so a tool bug (builtin grep answering
-# "No matches" for a single-file path) shipped straight into agentty.
+# "No matches" for a single-file path) shipped straight into xibe.
 #
 # ripgrep is deliberately NOT installed: the builtin scanner is what a host
 # without rg gets (a stock Mac), and it has to be the path under test.

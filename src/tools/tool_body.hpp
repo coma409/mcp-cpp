@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // tool_body.hpp — INTERNAL helpers shared by the Tier-1 tool modules. Each
-// tool is written in agentty's faithful "parse(json) -> ExecResult" shape
+// tool is written in xibe's faithful "parse(json) -> ExecResult" shape
 // (util::ExecResult = expected<ToolOutput, ToolError>); this bridges that to
 // the cap::Result the Shells handler must return, carrying any FileChange and
 // surfacing ToolError as an is_error result.

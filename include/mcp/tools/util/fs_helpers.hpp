@@ -77,7 +77,7 @@ struct TidyPath {
 // Two overloads: the `WorkspacePath` form is the workspace-checked entry
 // the model-facing tools should use; the `fs::path` form is the
 // unchecked escape hatch for paths the runtime owns (credentials,
-// thread persistence, memory store under ~/.agentty/). Routing through
+// thread persistence, memory store under ~/.xibe/). Routing through
 // a typed parameter keeps the boundary visible at the call site —
 // reviewers can see at a glance which form a tool picked.
 [[nodiscard]] std::string read_file(const FileSystem& files, const fs::path& p);
@@ -161,7 +161,7 @@ make_workspace_path(std::string_view raw, std::string_view tool_name, const Boun
 // before any IO; this type makes that discipline a property of the type
 // system instead of a code-review convention. New fs APIs should accept
 // `WorkspacePath`; only the runtime's own non-workspace paths (under
-// ~/.agentty/ for threads/memory/credentials) bypass it via the
+// ~/.xibe/ for threads/memory/credentials) bypass it via the
 // `fs::path` overloads of read_file/write_file.
 class WorkspacePath {
     NormalizedPath inner_;
@@ -193,7 +193,7 @@ make_workspace_path_checked(std::string_view raw, std::string_view tool_name, co
 
 // ── Read-only allowlist roots ───────────────────────────────────────────
 // Skill directories (agentskills.io tier-3 resources) may live OUTSIDE
-// the workspace (~/.agentty/skills/, ~/.agents/skills/). The spec's
+// the workspace (~/.xibe/skills/, ~/.agents/skills/). The spec's
 // client-implementation guidance: allowlist skill directories for reads
 // so the model can fetch bundled scripts/references without the
 // boundary refusing them. The allowlist is READ-ONLY by construction —

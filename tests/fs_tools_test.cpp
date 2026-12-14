@@ -356,7 +356,7 @@ TEST_CASE("fs_tools") {
     //
     // The cache proves "unchanged" by mtime. libstdc++ on macOS reports whole
     // seconds, so read -> edit -> read inside one second kept the mtime and
-    // the second read replayed the text from BEFORE the edit (agentty's macOS
+    // the second read replayed the text from BEFORE the edit (xibe's macOS
     // nightly, toolset_e2e). Force that here on any OS: put the old mtime
     // back after the edit, and keep the size equal (beta -> gama) so a size
     // check alone can't catch it either. Our own write has to.
@@ -383,7 +383,7 @@ TEST_CASE("fs_tools") {
     //
     // THE BUG: the cache used to key on (path, offset, limit) and refuse any
     // repeat of a range it had served. That is only safe if every earlier
-    // result is still in the caller's context — and on agentty it is not:
+    // result is still in the caller's context — and on xibe it is not:
     // wire::superseded_read_ids keeps only the MOST RECENT read of a file and
     // replaces the rest with "refer to the more recent tool result".
     //

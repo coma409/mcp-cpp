@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // fs_edit.cpp — register_edit_tool: the `edit` tool (fuzzy line-level splice).
-// Faithful port of agentty's src/tool/tools/edit.cpp. The inline unified diff
+// Faithful port of xibe's src/tool/tools/edit.cpp. The inline unified diff
 // + FileChange use the internal diff engine (diff.hpp). FileChange is carried
 // to the host's diff-review UI via the detail::lower() meta bridge.
 

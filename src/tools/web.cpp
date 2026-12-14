@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // web.cpp — register_web_tools: web_fetch / web_search.
-// Faithful port of agentty's src/tool/tools/{web_fetch,web_search}.cpp.
-// The ONLY change is the transport seam: agentty called
+// Faithful port of xibe's src/tool/tools/{web_fetch,web_search}.cpp.
+// The ONLY change is the transport seam: xibe called
 // http::default_client().send() directly with a host/port/path Request;
 // here every request routes through the injected HttpClient (host.hpp),
 // which owns TLS + redirect-following. The HTML→text extraction, SSRF
@@ -11,7 +11,7 @@
 // needs, live in web_search_services.cpp; this file runs the failover loop.
 //
 // Because the injected HttpClient follows redirects itself, the manual
-// per-hop redirect loop in agentty's web_fetch collapses to a single
+// per-hop redirect loop in xibe's web_fetch collapses to a single
 // send(); the SSRF guard still runs on the requested host.
 
 #include "tool_shell.hpp"

@@ -353,7 +353,7 @@ bool has_literal_anchor(const std::vector<PNode>& pat) {
 
 // ── Semantic bridge (RAG proposes, structure disposes) ─────────────────
 // The structural matcher is a sound decision procedure; the injected
-// DocRetriever (agentty's search_code RAG engine) is an approximate
+// DocRetriever (xibe's search_code RAG engine) is an approximate
 // suggestion engine. They compose at exactly two seams, neither of which
 // weakens soundness:
 //   1. ZERO HITS → leads. A dead end becomes a lead list: the retriever's

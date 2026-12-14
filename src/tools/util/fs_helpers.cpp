@@ -299,7 +299,7 @@ make_readable_path_checked(std::string_view raw, std::string_view tool_name, con
     if (is_within_workspace(p.path(), b) || is_read_allowlisted(p.path(), b))
         return WorkspacePath{std::move(p)};
     // Name the ACTUAL readable roots. Observed failure: skills live in
-    // ~/.agents/skills but the model GUESSED ~/.agentty/skills/<name> (a
+    // ~/.agents/skills but the model GUESSED ~/.xibe/skills/<name> (a
     // sibling dialect root that happens not to exist) and the old message
     // ("not under any skill directory") gave it nothing to correct with —
     // it either retried the same wrong path or gave up. Listing the

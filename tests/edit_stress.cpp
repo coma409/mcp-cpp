@@ -198,7 +198,7 @@ void robustness() {
     // No temp files left behind.
     int stray = 0;
     for (auto& e : fs::directory_iterator(g_root))
-        if (e.path().filename().string().find(".agentty-tmp") != std::string::npos
+        if (e.path().filename().string().find(".xibe-tmp") != std::string::npos
             || e.path().filename().string().find(".tmp") != std::string::npos) ++stray;
     CHECK(stray == 0);
 

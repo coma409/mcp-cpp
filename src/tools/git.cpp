@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // git.cpp — register_git_tools: git_status / git_diff / git_log / git_commit.
-// Faithful port of agentty's src/tool/tools/git.cpp. These four subtools
-// drive agentty's diff-review / changes-strip UI and stay load-bearing.
+// Faithful port of xibe's src/tool/tools/git.cpp. These four subtools
+// drive xibe's diff-review / changes-strip UI and stay load-bearing.
 
 #include "tool_shell.hpp"
 #include "call_state.hpp"
@@ -185,7 +185,7 @@ run_git(CallExec& exec, const std::vector<std::string>& argv, std::string_view o
 // workspace root is the filesystem *access* boundary and is routinely
 // widened all the way to `--workspace /` for full-disk power — but `-w /`
 // is not a claim that the user's project IS the filesystem root, and
-// `git -C / status` just fails with "not a git repository". agentty never
+// `git -C / status` just fails with "not a git repository". xibe never
 // chdir's away from the directory it was launched in, so the PROCESS CWD
 // is the user's actual project. Prefer it (checkpoint.cpp resolves the
 // active repo the same way): probe from cwd, and if the enclosing repo
@@ -381,7 +381,7 @@ std::vector<std::string> dirty_submodules(CallExec& exec, const std::string& git
 
 // Parse `git status --porcelain=v1 --branch` into a compact one-line digest
 // the MODEL reads at a glance: "On branch main, ahead 2 · 1 staged, 3
-// modified, 2 untracked". The agentty UI computes its own header from the
+// modified, 2 untracked". The xibe UI computes its own header from the
 // porcelain rows, so this is complementary and lives ABOVE the `## ` line
 // (never starting a line with `## ` or an `XY ` change row) so it can't
 // perturb either parser. Returns empty when the porcelain has no `## ` line.
@@ -840,7 +840,7 @@ ExecResult run_git_commit(const Call& call, const GitCommitArgs& a, CallExec& ex
     }
     for (const auto& f : a.files) {
         // Relative file lists are conventionally relative to the repository
-        // named by `path`, not to agentty's workspace root. The old code always
+        // named by `path`, not to xibe's workspace root. The old code always
         // resolved them against the workspace, so committing
         // path="maya", files=["include/…"] tried to stage
         // <workspace>/include/… and failed before git ran. Still accept an

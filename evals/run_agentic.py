@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Tier-2 AGENTIC tool eval runner.
 
-Asks the real agent (via `agentty run`) to accomplish a task, captures WHICH
-tools it invoked (AGENTTY_TRACE_TOOLS=1 → `TOOL <name> <ok|error>` on stderr),
+Asks the real agent (via `xibe run`) to accomplish a task, captures WHICH
+tools it invoked (XIBE_TRACE_TOOLS=1 → `TOOL <name> <ok|error>` on stderr),
 and checks that against the task's expectations. This is the tool-SELECTION
 question Anthropic's guide emphasises — does the model actually reach for the
 right tool? — which Tier 1 (tool correctness) can't answer.
@@ -10,7 +10,7 @@ right tool? — which Tier 1 (tool correctness) can't answer.
 Unlike Tier 1 this needs a live model + credentials, so it is NOT wired into
 CI. Run it deliberately:
 
-    AGENTTY_BIN=/path/to/agentty python3 evals/run_agentic.py
+    XIBE_BIN=/path/to/xibe python3 evals/run_agentic.py
 
 Task format (tasks/agentic/*.jsonl, one JSON object per line):
   name            label
@@ -25,16 +25,16 @@ import json, os, re, subprocess, sys, tempfile, shutil, pathlib
 HERE = pathlib.Path(__file__).resolve().parent
 
 
-def agentty_bin():
-    b = os.environ.get("AGENTTY_BIN")
+def xibe_bin():
+    b = os.environ.get("XIBE_BIN")
     if not b:
-        sys.exit("set AGENTTY_BIN=/path/to/agentty (Tier 2 needs a live model)")
+        sys.exit("set XIBE_BIN=/path/to/xibe (Tier 2 needs a live model)")
     return b
 
 
 def run_task(binary, workspace, prompt):
     """Run one prompt headless; return (final_answer, tools_used[])."""
-    env = dict(os.environ, AGENTTY_TRACE_TOOLS="1")
+    env = dict(os.environ, XIBE_TRACE_TOOLS="1")
     p = subprocess.run(
         [binary, "-w", str(workspace), "run", prompt],
         capture_output=True, text=True, env=env, timeout=300)
@@ -47,7 +47,7 @@ def run_task(binary, workspace, prompt):
 
 
 def main():
-    binary = agentty_bin()
+    binary = xibe_bin()
     taskdir = HERE / "tasks" / "agentic"
     tasks = []
     if taskdir.exists():

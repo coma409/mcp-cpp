@@ -1,7 +1,7 @@
 // tests/test_exec.hpp — the smallest tools::Exec a test needs: run a program
 // to completion with popen (merged output), or start one in the background
 // for process_start (fork/exec, a reader thread). No budgets or sandbox. A
-// real host (agentty) implements Exec with its own clocks and process tree.
+// real host (xibe) implements Exec with its own clocks and process tree.
 // Tests may use threads; the library may not.
 #pragma once
 
@@ -99,7 +99,7 @@ public:
         if (!exited_) ::kill(-pid_, SIGKILL);
     }
 private:
-    // The host window, like agentty's JaalExec: ExecRequest::max_output_bytes.
+    // The host window, like xibe's JaalExec: ExecRequest::max_output_bytes.
     const std::size_t kWindow;
     pid_t pid_;
     int   fd_;

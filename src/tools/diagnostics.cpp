@@ -2,7 +2,7 @@
 //
 // diagnostics.cpp — register_diagnostics_tool: runs the project's build
 // or lint command, auto-detecting the build system. Faithful port of
-// agentty's src/tool/tools/diagnostics.cpp.
+// xibe's src/tool/tools/diagnostics.cpp.
 
 #include "tool_shell.hpp"
 #include "call_state.hpp"

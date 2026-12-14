@@ -48,7 +48,7 @@ prints the first differing line. After an INTENTIONAL output change, regenerate
 and review the diff before committing:
 
 ```bash
-AGENTTY_EVAL_SERVER=… python3 evals/run.py --update   # rewrites the goldens
+XIBE_EVAL_SERVER=… python3 evals/run.py --update   # rewrites the goldens
 git diff evals/golden/                                 # review, then commit
 ```
 
@@ -56,7 +56,7 @@ Run:
 
 ```bash
 python3 evals/run.py                    # against the mcp_eval_server / a built mcp-serve
-AGENTTY_BIN=/path/to/agentty python3 evals/run.py   # via agentty mcp-serve
+XIBE_BIN=/path/to/xibe python3 evals/run.py   # via xibe mcp-serve
 ```
 
 Exit non-zero on any failure. Already wired into CTest as `tool_evals` (runs
@@ -76,12 +76,12 @@ whenever python3 is present) — the golden + substring tasks run together.
 
 This is the tier Anthropic emphasises (tool *selection*, not just tool
 *correctness*). It needs a live model + credentials, so it is NOT wired into
-CI. Tool calls are observed via `AGENTTY_TRACE_TOOLS=1`, which makes the
+CI. Tool calls are observed via `XIBE_TRACE_TOOLS=1`, which makes the
 headless agent loop emit one `TOOL <name> <ok|error>` line per executed tool
 to stderr (the stdout answer stays clean). Run it deliberately:
 
 ```bash
-AGENTTY_BIN=/path/to/agentty python3 evals/run_agentic.py
+XIBE_BIN=/path/to/xibe python3 evals/run_agentic.py
 ```
 
 This loop already earned its keep: on the seed tasks it caught the model

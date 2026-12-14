@@ -4,7 +4,7 @@
 // batteries-included toolset (make_provider), for the Tier-1 eval harness
 // (evals/run.py). Speaks just enough of the JSON-RPC surface the harness
 // uses: `initialize`, `tools/list`, `tools/call`. Self-contained so
-// mcp-cpp's evals don't depend on the agentty superproject binary.
+// mcp-cpp's evals don't depend on the xibe superproject binary.
 //
 // Usage (driven by evals/run.py):
 //   eval_server -w <workspace>   < requests.jsonl   > responses.jsonl

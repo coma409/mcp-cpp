@@ -63,7 +63,7 @@ static std::string extract_id(const std::string& text) {
 }
 
 // The state, under a lock, the way a host that runs calls concurrently
-// (agentty: a maya::guarded) must provide it. SoleStateAccess does no
+// (xibe: a maya::guarded) must provide it. SoleStateAccess does no
 // exclusion, so it is only for one call at a time.
 struct LockedStateAccess final : StateAccess {
     ToolState  state;

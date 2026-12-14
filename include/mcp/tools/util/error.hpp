@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // mcp/tools/util/error.hpp — self-contained tool error type for the
-// batteries-included toolset's util layer. Mirrors the shape agentty's
+// batteries-included toolset's util layer. Mirrors the shape xibe's
 // tool layer used (ErrorKind + ToolError + factories + render) so the
 // ported util/tool bodies transcribe verbatim, but lives entirely inside
 // mcp-cpp so the util layer has NO dependency on any host's types.

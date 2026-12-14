@@ -22,7 +22,7 @@
 //   is registered ONLY if its backend is installed; absent a backend, the
 //   tool simply isn't offered. This is how a host "customises them as it
 //   wants": plug in your own memory store, your own retriever, your own
-//   subagent runner — agentty is just one consumer.
+//   subagent runner — xibe is just one consumer.
 //
 //       HostServices svc;
 //       svc.memory   = std::make_shared<MyMemoryStore>();
@@ -231,7 +231,7 @@ public:
     [[nodiscard]] virtual std::string
         run(const Call& call, const SubagentRequest&, bool& is_error) = 0;
     // Host-defined EXTRA agent types beyond the built-in five (user-authored
-    // .agentty/agents/*.md in agentty). Merged into the task tool's
+    // .xibe/agents/*.md in xibe). Merged into the task tool's
     // agent_type enum at registration so the model can discover them.
     // Default: none.
     [[nodiscard]] virtual std::vector<std::string> extra_agent_types() const {
@@ -293,7 +293,7 @@ public:
 //
 // So: no loop here, no threads, no file descriptors, no OS headers. A tool
 // says what to run and what it is willing to wait for; the host runs it on
-// whatever its platform layer is (for agentty, jaal's reactor, clock and
+// whatever its platform layer is (for xibe, jaal's reactor, clock and
 // process capability) and hands back the bytes.
 //
 // NO DEFAULT, AND NO FALLBACK. A default implementation is a second

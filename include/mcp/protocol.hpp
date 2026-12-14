@@ -14,7 +14,7 @@
 //
 //   There is no connection class here and no runtime; the host drives a
 //   jsonrpc::Engine and dispatches with a jsonrpc::Router (see
-//   docs/PROTOCOL_LIBRARIES.md in agentty).
+//   docs/PROTOCOL_LIBRARIES.md in xibe).
 #pragma once
 
 #include <jsonrpc/engine.hpp>

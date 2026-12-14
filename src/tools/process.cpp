@@ -290,7 +290,7 @@ ExecResult run_poll(const Call& call, const PollArgs& args, CallExec&) {
     if (!entry)
         return std::unexpected(ToolError::not_found(
             "unknown process session: " + args.id + live_session_hint(call)
-            + ". Sessions live only as long as this agentty process; one "
+            + ". Sessions live only as long as this xibe process; one "
             "started before a restart, or stopped/reaped, is gone. Its "
             "output may still be in the log it wrote to."));
 
@@ -349,7 +349,7 @@ ExecResult run_stop(const Call& call, const StopArgs& args, CallExec&) {
     if (!entry)
         return std::unexpected(ToolError::not_found(
             "unknown process session: " + args.id + live_session_hint(call)
-            + ". Sessions live only as long as this agentty process; one "
+            + ". Sessions live only as long as this xibe process; one "
             "started before a restart, or stopped/reaped, is gone. Its "
             "output may still be in the log it wrote to."));
     auto& s = *entry->session;

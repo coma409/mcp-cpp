@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""wordcount-mcp — a tiny Python MCP server for agentty (stdlib only).
+"""wordcount-mcp — a tiny Python MCP server for xibe (stdlib only).
 
 An MCP server in ~120 lines of pure-stdlib Python. No pip install, no
 framework — it speaks MCP's newline-delimited JSON-RPC over stdio directly,
@@ -10,7 +10,7 @@ Tools:
   • reverse_text — reverse a string (handy "did the tool actually run?" check)
 
 This is the Python counterpart to the C++ date-mcp/ example. See README.md
-for how to add it to agentty.
+for how to add it to xibe.
 """
 
 import json

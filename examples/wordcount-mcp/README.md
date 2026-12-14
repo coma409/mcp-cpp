@@ -1,4 +1,4 @@
-# wordcount-mcp — a tiny Python MCP plugin for agentty
+# wordcount-mcp — a tiny Python MCP plugin for xibe
 
 An MCP server in ~120 lines of **pure-stdlib Python** — no `pip install`, no
 framework. It speaks MCP's newline-delimited JSON-RPC over stdio directly, so
@@ -18,18 +18,18 @@ There's nothing to build.
 
 Just Python 3 (`python3 --version` should print 3.8+). Nothing else.
 
-## Add it to agentty
+## Add it to xibe
 
 The server's absolute path is `<this-dir>/wordcount_server.py`. From this
 directory:
 
 ```bash
-agentty plugin add wordcount --python "$(pwd)/wordcount_server.py"
+xibe plugin add wordcount --python "$(pwd)/wordcount_server.py"
 ```
 
 `--python` is a recipe: it writes `command: python3`, `args: [<abs-path>]` into
-`~/.agentty/mcp.json` and resolves the path to absolute so it works no matter
-where agentty is launched from.
+`~/.xibe/mcp.json` and resolves the path to absolute so it works no matter
+where xibe is launched from.
 
 You can also add it **straight from the TUI**: `Ctrl+K → Plugins → a`, then
 type (use an absolute path):
@@ -42,12 +42,12 @@ Either way it connects immediately (no restart). In the Plugins panel it shows
 as **● wordcount · 2 of 2 tools active**. Its tools appear to the model as
 `mcp__wordcount__word_count` and `mcp__wordcount__reverse_text`.
 
-Then ask agentty *"how many words are in this paragraph?"* or *"reverse the
-word agentty"* and watch it call the tool.
+Then ask xibe *"how many words are in this paragraph?"* or *"reverse the
+word xibe"* and watch it call the tool.
 
 ### What the recipe wrote
 
-`~/.agentty/mcp.json` now contains:
+`~/.xibe/mcp.json` now contains:
 
 ```json
 {
@@ -67,9 +67,9 @@ word agentty"* and watch it call the tool.
   **Enter** (writes `"disabled": true`, reversible).
 - **Remove** — press **d** on the row (deletes it from `mcp.json`).
 - **Disable one tool** — expand the plugin and toggle a single tool.
-- **From a shell** — `agentty plugin list`, `agentty plugin remove wordcount`.
+- **From a shell** — `xibe plugin list`, `xibe plugin remove wordcount`.
 
-## Verify without agentty
+## Verify without xibe
 
 MCP is newline-delimited JSON-RPC on stdio, so you can drive it by hand:
 
@@ -98,5 +98,5 @@ The MCP plumbing below `call_tool` rarely needs changing. For a richer server
 (typed outputs, resources, prompts, HTTP transport), see the official
 [Python SDK](https://github.com/modelcontextprotocol/python-sdk) — but for a
 tool or two, stdlib like this is plenty. Full plugin guide:
-**[agentty.org/docs/plugins](https://agentty.org/docs/plugins)** and
-**[agentty.org/docs/build-a-plugin](https://agentty.org/docs/build-a-plugin)**.
+**[xibe.ai/docs/plugins](https://xibe.ai/docs/plugins)** and
+**[xibe.ai/docs/build-a-plugin](https://xibe.ai/docs/build-a-plugin)**.

@@ -9,7 +9,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Build tests/examples by default ONLY when mcp-cpp is the top-level project
-# (built standalone). When embedded via add_subdirectory (e.g. by agentty),
+# (built standalone). When embedded via add_subdirectory (e.g. by xibe),
 # they default OFF so the parent doesn't pull mcp-cpp's test binaries into its
 # own build/ctest — each repo runs its own tests. (PROJECT_IS_TOP_LEVEL is
 # CMake >=3.21; derive it for the 3.20 floor.)
@@ -33,7 +33,7 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(nlohmann_json)
 
-# The engine and codec algebra. As an agentty subproject the parent already
+# The engine and codec algebra. As an xibe subproject the parent already
 # added it; built alone, fetch it.
 if(NOT TARGET jsonrpc::jsonrpc)
     FetchContent_Declare(jsonrpc_cpp

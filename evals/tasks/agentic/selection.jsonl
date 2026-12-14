@@ -1,7 +1,7 @@
 // Tier-2 AGENTIC evals — assert on WHICH tool the model picks from a NATURAL
 // prompt (no "use tool X" coaching). expect_tools = must appear; reject_tools =
 // the tempting-but-wrong alternative that must NOT. Needs a live model +
-// AGENTTY_BIN; NOT in CI. Run: python3 evals/run_agentic.py
+// XIBE_BIN; NOT in CI. Run: python3 evals/run_agentic.py
 //
 // The suite deliberately probes the DISCRIMINATION BOUNDARIES where tool
 // selection breaks: count-per-group vs find vs list-values; shape vs text;

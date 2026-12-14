@@ -47,7 +47,7 @@ TEST_CASE("search_tools") {
     auto root = fs::temp_directory_path() / ("mcp_search_test_" + std::to_string(mcp_getpid()));
     fs::create_directories(root);
     auto ws_state = mcp::test::state_at(root);
-    // git_status/log/commit invoke `git` in the process cwd; agentty runs
+    // git_status/log/commit invoke `git` in the process cwd; xibe runs
     // with cwd == workspace, so mirror that here for a faithful test.
     auto prev_cwd = fs::current_path();
     fs::current_path(root);

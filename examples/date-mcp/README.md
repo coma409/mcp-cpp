@@ -1,7 +1,7 @@
 # date-mcp — a C++ MCP server example (built with mcp-cpp)
 
 An MCP server in ~130 lines of C++, built with [mcp-cpp](../..). It gives an
-MCP client (like [agentty](https://agentty.org)) something the model can't know
+MCP client (like [xibe](https://xibe.ai)) something the model can't know
 on its own — the current date/time — plus a small date-math helper.
 
 Tools:
@@ -28,22 +28,22 @@ cmake --build build -j8 --target date_server
 
 (No external deps — mcp-cpp is header-only.)
 
-## Add it to agentty
+## Add it to xibe
 
-Point agentty at the built binary (use its absolute path):
+Point xibe at the built binary (use its absolute path):
 
 ```bash
-agentty plugin add date -- "/abs/path/to/date_server"
+xibe plugin add date -- "/abs/path/to/date_server"
 ```
 
-That writes a `date` server into `~/.agentty/mcp.json`. It connects immediately
+That writes a `date` server into `~/.xibe/mcp.json`. It connects immediately
 (no restart). Its tools appear to the model as `mcp__date__current_date` and
 `mcp__date__days_between`. You can also add it from the TUI: **Ctrl+K → Plugins
 → `a`**, then type `date -- /abs/path/to/date_server`.
 
-Then ask agentty *"what day is it?"* or *"how many days until 2026-12-25?"* and
-watch it call the tool. Full walkthrough: **[agentty.org/docs/plugins](https://agentty.org/docs/plugins)**
-and **[agentty.org/docs/build-a-plugin](https://agentty.org/docs/build-a-plugin)**.
+Then ask xibe *"what day is it?"* or *"how many days until 2026-12-25?"* and
+watch it call the tool. Full walkthrough: **[xibe.ai/docs/plugins](https://xibe.ai/docs/plugins)**
+and **[xibe.ai/docs/build-a-plugin](https://xibe.ai/docs/build-a-plugin)**.
 
 ## Verify without a client
 

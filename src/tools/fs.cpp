@@ -50,7 +50,7 @@ namespace {
 //
 // mtime alone is not enough: the sentinel says "refer to the earlier
 // tool_result", which is a lie unless that result is still in the
-// conversation AND covered the range now being asked for. agentty collapses
+// conversation AND covered the range now being asked for. xibe collapses
 // every read of a file except the most recent one, and a cache that refused
 // any repeat of a range it had ever served pointed callers at bytes that
 // existed nowhere. So mirror supersession: ONE live range per file,
@@ -804,7 +804,7 @@ ExecResult run_read(const Call& call, const ReadArgs& a) {
         auto canon = call.fs().canonical(p, canon_ec);
         if (!canon_ec) {
             // OVERWRITE, never accumulate. This mirrors what the host does
-            // to the transcript: agentty keeps only the most recent read of
+            // to the transcript: xibe keeps only the most recent read of
             // a file and collapses the rest, so the newest range is the only
             // one the caller still has. Keeping a union here would refuse
             // ranges whose bytes have already been collapsed away.

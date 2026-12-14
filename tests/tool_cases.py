@@ -19,7 +19,7 @@ def call(root, tool, args, timeout=30):
             {"jsonrpc": "2.0", "method": "notifications/initialized"},
             {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
              "params": {"name": tool, "arguments": args}}]
-    # MCP_SERVE=1: SERVER is agentty, run as `agentty mcp-serve` in root, so the
+    # MCP_SERVE=1: SERVER is xibe, run as `xibe mcp-serve` in root, so the
     # real exec, sandbox and files layers are the ones under test.
     argv = ([SERVER, "mcp-serve"] if os.environ.get("MCP_SERVE")
             else [SERVER, "-w", root])
@@ -496,8 +496,8 @@ def private_files():
     else:
         fails += 1
         print(f"FAIL {name}\n     replies: {[x[:100] for x in r]!r}")
-# Only the agentty host fills the private list; the bare eval server doesn't.
-if "agentty" in os.path.basename(SERVER):
+# Only the xibe host fills the private list; the bare eval server doesn't.
+if "xibe" in os.path.basename(SERVER):
     private_files()
 
 print(f"\n{fails} failure(s)")

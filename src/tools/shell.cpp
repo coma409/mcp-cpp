@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // shell.cpp — register_shell_tools: bash.
-// Faithful port of agentty's src/tool/tools/bash.cpp. The refined
+// Faithful port of xibe's src/tool/tools/bash.cpp. The refined
 // domain::NonEmpty/Bounded types are replaced with plain string/int
 // (the parser already enforces the same invariants). ANSI stripping,
 // spill-to-disk, and the per-state output formatting are verbatim.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // search.cpp — register_search_tools: grep / glob / find_definition.
-// Faithful port of agentty's src/tool/tools/{grep,glob,find_definition}.cpp.
+// Faithful port of xibe's src/tool/tools/{grep,glob,find_definition}.cpp.
 // Refined domain types (NonBlank/NonNegative) are replaced with plain
 // string/int; the parsers enforce the same invariants up front.
 

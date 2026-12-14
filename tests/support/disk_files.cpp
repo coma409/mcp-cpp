@@ -189,7 +189,7 @@ std::string native_write(const fs::path& p, std::string_view content) {
             links       = st.st_nlink;
         }
     }
-    // Mirrors agentty's DiskFiles: a read-only file is refused (the rename
+    // Mirrors xibe's DiskFiles: a read-only file is refused (the rename
     // would replace it through its permission bit), and a hard-linked file
     // is rewritten in place so its other names keep seeing the change.
     if (had_mode && ::access(real.c_str(), W_OK) != 0 && errno == EACCES)

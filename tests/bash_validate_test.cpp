@@ -58,7 +58,7 @@ TEST_CASE("bash_validate") {
     expect_refused("rm -rf ~ ");
 
     // ── the false-positive that this fix targets: legit absolute deletes ─
-    expect_allowed("rm -rf /home/ayush/projects/agentty/build/tmp");
+    expect_allowed("rm -rf /home/ayush/projects/xibe/build/tmp");
     expect_allowed("rm -rf /tmp/scratch");
     expect_allowed("rm -rf ./build");
     expect_allowed("rm -rf build node_modules");
@@ -108,7 +108,7 @@ TEST_CASE("bash_validate") {
     // A gate that blocks legitimate deletes gets switched off, and then it
     // protects nothing. These must all pass.
     expect_allowed("rm -rf ./build/CMakeFiles");
-    expect_allowed("rm -rf $HOME/.cache/agentty");
+    expect_allowed("rm -rf $HOME/.cache/xibe");
     expect_allowed("rm -rf ${HOME}/projects/x/target");
     expect_allowed("rm -rf ~/.cache/foo");
     expect_allowed("rm -f somefile.txt");        // not recursive at all
@@ -451,7 +451,7 @@ TEST_CASE("bash_validate") {
         CHECK_FALSE(nudges(s));
     }
 
-    // Tips name only tools the request can reach (agentty #144's leftover:
+    // Tips name only tools the request can reach (xibe #144's leftover:
     // `git_diff` suggested under a profile without git tools).
     {
         using mcp::tools::util::detour_reachable;

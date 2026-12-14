@@ -76,7 +76,7 @@ public:
     }
 };
 
-// Mirrors AgenttyMemoryStore in a workspace where PROJECT scope is
+// Mirrors XibeMemoryStore in a workspace where PROJECT scope is
 // unavailable (root "/" / unwritable): scopes() omits "project", so the
 // shell's default scope becomes "user" and a no-scope remember() succeeds
 // instead of failing on the first call. Reuses FakeStore's persistence.
@@ -181,7 +181,7 @@ TEST_CASE("toolset: test and diagnostics fail when nothing could start") {
     auto p = make_provider(std::move(svc), ToolsetConfig{});
 
     // PopenExec maps exit 127 (command not found) to StartFailed.
-    const std::string missing = "agentty-no-such-runner-xyz";
+    const std::string missing = "xibe-no-such-runner-xyz";
     auto run = [&](const char* tool, const char* cmd) {
         return p->execute(mcp::cap::Request{tool, mcp::Json{{"command", cmd}}});
     };
