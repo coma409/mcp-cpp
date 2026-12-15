@@ -934,6 +934,12 @@ std::string grep_no_match_hint(const GrepArgs& a) {
     if (!a.file_glob.empty()) h += " in files matching '" + a.file_glob + "'";
     h += ".";
     std::vector<std::string> tips;
+    // GNU grep's BRE habit: `a\|b` means a-or-b there but a literal "a|b"
+    // here, so the search quietly finds nothing. The likeliest cause when
+    // it's present, so it goes first.
+    if (!a.literal && a.pattern.find("\\|") != std::string::npos)
+        tips.emplace_back("write alternation as `a|b`: `\\|` is a literal pipe in this "
+                          "(ripgrep) syntax");
     if (a.case_sensitive && !a.case_arg.has_value())
         tips.emplace_back("pass case_sensitive=false — the uppercase letter in the "
                           "pattern made smart case search exactly");
