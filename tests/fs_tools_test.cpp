@@ -1085,7 +1085,148 @@ TEST_CASE("fs_tools") {
         auto lstart = [&](std::size_t p){ auto n = r.text.rfind('\n', p);
                                           return n == std::string::npos ? 0 : n + 1; };
         assert((ren - lstart(ren)) > (cls - lstart(cls)));  // render nested under Widget
+        // Ranges from indentation: the class spans its methods, each method
+        // its body; trailing blank lines are not part of a block.
+        assert(r.text.find("L3-7: class Widget:") != std::string::npos);
+        assert(r.text.find("L4-5: def __init__(self):") != std::string::npos);
+        assert(r.text.find("L6-7: def render(self):") != std::string::npos);
+        assert(r.text.find("L9-10: def top_level():") != std::string::npos);
         std::puts("outline: nested tree, bodies excluded");
+    }
+
+    // ── outline: brace-matched ranges for C++ ──────────────────────────────
+    {
+        (void)util::write_file(test_fs(), root / "shape.cpp",
+            "#include <string>\n"                       // 1
+            "\n"                                         // 2
+            "struct Point {\n"                           // 3
+            "    int x = 0;\n"                           // 4
+            "    int norm() const {\n"                   // 5
+            "        const char* s = \"}{\";\n"          // 6  braces in a string
+            "        return x; // } not a close\n"       // 7  brace in a comment
+            "    }\n"                                    // 8
+            "};\n"                                       // 9
+            "\n"                                         // 10
+            "int add(int a, int b)\n"                   // 11 Allman brace
+            "{\n"                                       // 12
+            "    return a + b;\n"                        // 13
+            "}\n");                                     // 14
+        auto args = obj(); args["path"] = (root / "shape.cpp").string();
+        auto r = call(*provider, "outline", args);
+        assert(!r.is_error);
+        assert(r.text.find("L3-9: struct Point {") != std::string::npos);
+        assert(r.text.find("L5-8: int norm() const {") != std::string::npos);
+        assert(r.text.find("L11-14: int add(int a, int b)") != std::string::npos);
+        std::puts("outline: C++ brace ranges");
+    }
+
+    // ── outline: function bodies hold statements, not definitions ─────────
+    //    Modeled on xibe's tool_plan.cpp: a multi-line signature with `{` on
+    //    its last line was missed, while if/for blocks and one-line `const`
+    //    locals inside the body were listed (the locals with bogus ranges
+    //    reaching a later `{`).
+    {
+        (void)util::write_file(test_fs(), root / "plan.cpp",
+            "namespace plan {\n"                                         // 1
+            "\n"                                                         // 2
+            "struct Doc {\n"                                             // 3
+            "    std::string name;\n"                                    // 4
+            "    int weight = 0;\n"                                      // 5
+            "};\n"                                                       // 6
+            "\n"                                                         // 7
+            "Plan make_plan(const std::vector<ToolDef>& catalog,\n"      // 8
+            "               const Loaded& loaded,\n"                     // 9
+            "               const Limits& limits_in) {\n"                // 10
+            "    Plan out;\n"                                            // 11
+            "    const std::size_t cap = limits_in.max_tools;\n"         // 12
+            "    const std::size_t budget = static_cast<std::size_t>(\n"  // 13
+            "        cap * 2);\n"                                        // 14
+            "    if (cap > 0 && !limits_in.lean) {\n"                    // 15
+            "        out.lean = true;\n"                                 // 16
+            "    }\n"                                                    // 17
+            "    for (const auto& t : catalog) {\n"                      // 18
+            "        const std::size_t cost = schema_tokens(t);\n"       // 19
+            "        if (cost > budget) continue;\n"                     // 20
+            "    }\n"                                                    // 21
+            "    struct Local { int a; };\n"                             // 22
+            "    return out;\n"                                          // 23
+            "}\n"                                                        // 24
+            "\n"                                                         // 25
+            "std::vector<Hit> search(const std::vector<ToolDef>& catalog,\n"  // 26
+            "                        std::string_view query) {\n"        // 27
+            "    std::vector<Hit> hits;\n"                               // 28
+            "    return hits;\n"                                         // 29
+            "}\n"                                                        // 30
+            "\n"                                                         // 31
+            "int count(int a);\n"                                        // 32
+            "const int kLimit = 4;\n"                                    // 33
+            "\n"                                                         // 34
+            "} // namespace plan\n");                                    // 35
+        auto args = obj(); args["path"] = (root / "plan.cpp").string();
+        auto r = call(*provider, "outline", args);
+        assert(!r.is_error);
+        auto has = [&](const char* s) { return r.text.find(s) != std::string::npos; };
+        assert(has("L1-35: namespace plan {"));
+        assert(has("L3-6: struct Doc {"));
+        assert(has("L8-24: Plan make_plan(const std::vector<ToolDef>& catalog,"));
+        assert(has("L26-30: std::vector<Hit> search(const std::vector<ToolDef>& catalog,"));
+        assert(has("L22: struct Local { int a; };"));   // nested type: kept
+        // A prototype has no body: not listed (as before ranges existed).
+        assert(!has("int count(int a);"));
+        // Statements and locals are not definitions.
+        for (const char* s : {"if (cap", "for (const auto", "const std::size_t cap",
+                              "const std::size_t budget", "const std::size_t cost",
+                              "return out", "Plan out;", "kLimit"}) {
+            if (has(s)) { std::printf("outline listed a statement: %s\n%s\n", s, r.text.c_str()); }
+            assert(!has(s));
+        }
+        std::puts("outline: multi-line signatures found, statements skipped");
+    }
+
+    // ── outline: Python lists def/class only, not calls or docstrings ─────
+    {
+        (void)util::write_file(test_fs(), root / "cli.py",
+            "\"\"\"Usage:\n"            // 1
+            "  args  object (paths)\n"   // 2  looks like a call
+            "\"\"\"\n"                   // 3
+            "def main(argv):\n"          // 4
+            "    run(argv)\n"            // 5
+            "\n"                         // 6
+            "main(sys.argv)\n");         // 7
+        auto args = obj(); args["path"] = (root / "cli.py").string();
+        auto r = call(*provider, "outline", args);
+        assert(!r.is_error);
+        assert(r.text.find("L4-5: def main(argv):") != std::string::npos);
+        assert(r.text.find("args  object") == std::string::npos);
+        assert(r.text.find("main(sys.argv)") == std::string::npos);
+        std::puts("outline: Python docstrings and calls skipped");
+    }
+
+    // ── outline: Markdown heading runs to the next same-or-higher heading ─
+    {
+        (void)util::write_file(test_fs(), root / "notes.md",
+            "# Title\n"            // 1
+            "intro\n"              // 2
+            "\n"                   // 3
+            "## Setup\n"           // 4
+            "steps\n"              // 5
+            "```sh\n"              // 6
+            "# not a heading\n"    // 7  inside a fence
+            "```\n"                // 8
+            "### Detail\n"         // 9
+            "more\n"               // 10
+            "\n"                   // 11
+            "## Usage\n"           // 12
+            "run it\n"             // 13
+            "\n");                 // 14
+        auto args = obj(); args["path"] = (root / "notes.md").string();
+        auto r = call(*provider, "outline", args);
+        assert(!r.is_error);
+        assert(r.text.find("L1-13: # Title") != std::string::npos);
+        assert(r.text.find("L4-10: ## Setup") != std::string::npos);
+        assert(r.text.find("L9-10: ### Detail") != std::string::npos);
+        assert(r.text.find("L12-13: ## Usage") != std::string::npos);
+        std::puts("outline: Markdown heading ranges");
     }
 
     // ── outline: file with no defs degrades gracefully ──────────────────

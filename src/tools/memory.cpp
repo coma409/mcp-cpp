@@ -93,17 +93,16 @@ void register_memory_tools(Shells& sh, const std::shared_ptr<MemoryStore>& mem) 
     // ── remember ───────────────────────────────────────────────────────────
     auto remember = share(ArgSpec<RememberArgs>{
         arg(&RememberArgs::text, "text",
-            "The fact to remember; one short self-contained sentence.")
+            "One short self-contained sentence.")
             .required("remember: `text` is required (one short sentence)."),
         arg(&RememberArgs::scope, "scope", scope_desc).suggest(scopes),
-        arg(&RememberArgs::pin, "pin", "Mark cap-exempt; pinned facts survive cap rollover."),
-        arg(&RememberArgs::tags, "tags", "Optional grouping labels."),
-        arg(&RememberArgs::supersedes, "supersedes", "Record id to atomically replace."),
+        arg(&RememberArgs::pin, "pin", "Never rolled out by the cap."),
+        arg(&RememberArgs::tags, "tags", ""),
+        arg(&RememberArgs::supersedes, "supersedes", "Record id to replace."),
     });
     sh.add(
         "remember",
-        "Persist a fact for future turns. Use when the user asks you to "
-        "remember something. The fact is reloaded into context on later turns.",
+        "Save a fact for later sessions when the user asks you to remember something.",
         remember->schema(),
         EffectSet{},   // pure: persistence is the host's; no fs/net/exec tag for the policy
         spec_body(remember, [mem, scopes, default_scope, known](const RememberArgs& a)
@@ -138,17 +137,15 @@ void register_memory_tools(Shells& sh, const std::shared_ptr<MemoryStore>& mem) 
     auto forget = share(ArgSpec<ForgetArgs>{
         arg(&ForgetArgs::id, "id", "Exact record id."),
         arg(&ForgetArgs::substring, "substring",
-            "Remove every record whose text contains this (case-insensitive)."),
+            "Remove every record containing this (case-insensitive)."),
         arg(&ForgetArgs::scope, "scope",
-            "Limit a substring forget to one scope (default: every scope).").suggest(scopes),
-        arg(&ForgetArgs::dry_run, "dry_run", "Preview substring matches without removing."),
+            "Limit substring to one scope.").suggest(scopes),
+        arg(&ForgetArgs::dry_run, "dry_run", "Preview substring matches."),
     });
     sh.add(
         "forget",
-        "Remove a previously-remembered fact. Provide `id` for an exact "
-        "record, or `substring` to remove every fact containing that text "
-        "(optionally only in `scope`). Pass `dry_run:true` with `substring` "
-        "to preview matches first.",
+        "Remove remembered facts by `id`, or every fact containing "
+        "`substring` (preview with dry_run).",
         forget->schema(),
         EffectSet{},
         spec_body(forget, [mem, known](const ForgetArgs& a) -> mcp::cap::Result {

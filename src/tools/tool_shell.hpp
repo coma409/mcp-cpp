@@ -127,8 +127,10 @@ void register_search_code_tool(Shells&, const std::shared_ptr<DocRetriever>&);
 void register_task_tool(Shells&, const std::shared_ptr<SubagentRunner>&);
 // Tier-1 (self-contained) tool families, gated on ToolsetConfig toggles:
 void register_fs_tools(Shells&);       // read, write, edit, list_dir
-void register_shell_tools(Shells&, const std::shared_ptr<Exec>&);  // shell
-void register_process_tools(Shells&, const std::shared_ptr<Exec>&);  // process_start/poll/stop
+void register_shell_tools(Shells&, const std::shared_ptr<Exec>&,
+                          const std::shared_ptr<JobObserver>& = nullptr);  // shell
+void register_process_tools(Shells&, const std::shared_ptr<Exec>&,
+                            const std::shared_ptr<JobObserver>& = nullptr);  // process_start/poll/stop
 
 // A process session with a full-output log (process.cpp). Shared by
 // process_start and shell's soft timeout.
@@ -137,9 +139,11 @@ struct StartedProc {
     std::shared_ptr<Session> session;
     std::string              log;   // may be empty
 };
+// `observer` (may be null): told about the session's end (JobObserver).
 [[nodiscard]] std::expected<StartedProc, std::string>
-start_logged(const Call& call, CallExec& exec, ExecRequest req);
-void register_proc(const Call& call, const StartedProc& p, const std::string& command);
+start_logged(const Call& call, CallExec& exec, ExecRequest req, JobObserver* observer = nullptr);
+void register_proc(const Call& call, const StartedProc& p, const std::string& command,
+                   JobObserver* observer = nullptr);
 void unregister_proc(const Call& call, const std::string& id);
 void register_search_tools(Shells&, const std::shared_ptr<Exec>&);   // grep, glob, find_definition
 void register_structural_tools(Shells&,

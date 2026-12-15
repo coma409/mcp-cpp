@@ -50,17 +50,14 @@ struct QueryArgs {
 const util::ArgSpec<QueryArgs>& kQueryArgs() {
     static const util::ArgSpec<QueryArgs> spec{
         util::arg(&QueryArgs::display_description, "display_description",
-                  "One-line summary shown in the UI. Optional."),
+                  "UI label."),
         util::arg(&QueryArgs::query, "query",
-                  "A jq program (default `.`). E.g. `.dependencies.react`, `.services[].port`, "
-                  "`.scripts | keys`, `.items | map(select(.ok and .n > 2)) | length`, "
-                  "`[.. | .port? // empty]`, `.deps | to_entries | map(select(.value | startswith(\"^\"))) | map(.key)`, "
-                  "`group_by(.kind) | map({kind: .[0].kind, n: length})`, `\"\\(.name)@\\(.version)\"`."),
-        util::arg(&QueryArgs::path, "path", "A .json file to query. Provide this OR inline `json`."),
-        util::arg(&QueryArgs::json_text, "json", "Inline JSON to query instead of a file."),
-        util::arg(&QueryArgs::raw, "raw", "Print string results unquoted (jq -r)."),
+                  "jq program (default `.`), e.g. `.items | map(select(.ok)) | length`."),
+        util::arg(&QueryArgs::path, "path", ".json file (or pass `json`)."),
+        util::arg(&QueryArgs::json_text, "json", "Inline JSON instead of a file."),
+        util::arg(&QueryArgs::raw, "raw", "Unquote strings (jq -r)."),
         util::arg(&QueryArgs::compact, "compact",
-                  "Compact one-line JSON per result (default true); false pretty-prints."),
+                  "One line per result; false pretty-prints."),
     };
     return spec;
 }
@@ -152,21 +149,10 @@ ExecResult run_json_query(const Call& call, const QueryArgs& a) {
 
 void register_data_tools(Shells& sh) {
     sh.add("json_query",
-        "USE WHEN you need a value OUT of a .json file (package.json, tsconfig, "
-        "compile_commands.json, an API fixture, an MCP config) — query it with jq "
-        "instead of `read`-ing the whole file and eyeballing it, or grep-ing blind "
-        "to structure. Point it at a `.json` file (or inline `json`) and a jq "
-        "program. Real jq: `.a.b`, `.[i]`/`.[lo:hi]` (negative from end), `.[]`, "
-        "`..`, `?`, `//`, `|`, `,`, arithmetic/comparison, `and`/`or`/`not`, "
-        "`if`/`elif`/`else`, `try`/`catch`, `reduce`/`foreach`, `E as $x | …`, "
-        "`{…}`/`[…]` construction, string interpolation, @csv/@tsv/@json/@sh/@uri/"
-        "@base64, assignment (`=`, `|=`, `+=`, `//=`), and builtins incl. map, "
-        "select, keys, has, length, to_entries/from_entries/with_entries, sort_by, "
-        "group_by, unique_by, min_by/max_by, add, any/all, flatten, paths, del, "
-        "pick, walk, limit/first/last, range, split/join, test/match/capture/sub/"
-        "gsub, ascii_downcase, tostring/tonumber, INDEX/IN. Not supported: `def`, "
-        "`label`, destructuring, dates, `$ENV`. Each result prints as one compact "
-        "JSON line (`raw:true` unquotes strings). JSON only.",
+        "Query a JSON file (package.json, tsconfig, compile_commands.json...) "
+        "with jq instead of reading it whole. Supports most of jq (paths, "
+        "filters, reduce, assignment, @formats, common builtins); not `def`, "
+        "`label`, destructuring, dates or `$ENV`.",
         kQueryArgs().schema(), EffectSet{Effect::ReadFs},
         body<QueryArgs>(run_json_query, kQueryArgs(), check_query), 25'000);
 }

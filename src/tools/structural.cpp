@@ -284,29 +284,17 @@ struct StructArgs {
 const util::ArgSpec<StructArgs>& kStructArgs() {
     static const util::ArgSpec<StructArgs> spec{
         util::arg(&StructArgs::pattern, "pattern",
-                  "A code SHAPE to match on a nested-document model (like "
-                  "Semgrep generic / ast-grep), tokenized language-aware so it "
-                  "NEVER matches inside comments or string literals. "
-                  "Metavariables: $NAME matches exactly ONE node — one "
-                  "identifier/literal OR one balanced (…)/[…]/{…} group — and "
-                  "binds it (reuse $NAME to require the same text); $$$NAME "
-                  "matches a run of ZERO OR MORE nodes (e.g. an argument list or "
-                  "a multi-token condition). $_ / $$$ are anonymous. So "
-                  "`malloc($N)` matches malloc(n) but NOT malloc(a*b) (2 nodes) "
-                  "— use `malloc($$$)` for that. Examples: 'foo($$$)' finds every "
-                  "foo call; 'if ($$$C) return $X;' finds guarded returns; "
-                  "'$X == $X' finds self-comparisons; 'catch ($$$) {}' finds "
-                  "empty catch blocks. Nested calls match too (the matcher "
-                  "recurses into groups).").required(),
-        util::arg(&StructArgs::root, "path", "Directory to search (default: workspace root)."),
-        util::arg(&StructArgs::glob, "glob", "Optional filename glob filter, e.g. '*.ts'."),
+                  "Code shape. $X = exactly one token or balanced (…)/[…]/{…} "
+                  "group (reuse $X to require equal text); $$$X = zero or more "
+                  "nodes; $_/$$$ don't bind. foo($N) misses foo(a*b): use "
+                  "foo($$$).").required(),
+        util::arg(&StructArgs::root, "path", "Directory (default workspace)."),
+        util::arg(&StructArgs::glob, "glob", "e.g. *.ts"),
         util::arg(&StructArgs::expand, "expand",
-                  "When true, return the WHOLE enclosing function/block "
-                  "around each match instead of ±1 context line — so the "
-                  "result is self-sufficient and you rarely need a "
-                  "follow-up `read`. Default false."),
+                  "Show each match's whole enclosing function instead of "
+                  "\xc2\xb1" "1 line."),
         util::arg(&StructArgs::display_description, "display_description",
-                  "One-line summary shown in the UI. Optional."),
+                  "UI label."),
     };
     return spec;
 }
@@ -772,25 +760,16 @@ void pattern_vars(const std::vector<PNode>& pat, std::vector<std::string>& out) 
 const util::ArgSpec<RewriteArgs>& kRewriteArgs() {
     static const util::ArgSpec<RewriteArgs> spec{
         util::arg(&RewriteArgs::pattern, "pattern",
-                  "The code SHAPE to find — same language as search_structural "
-                  "($NAME binds one node, $$$NAME binds a run, back-refs must "
-                  "match). Every match's exact byte span is replaced.").required(),
+                  "Code shape, as in search_structural.").required(),
         util::arg(&RewriteArgs::rewrite, "rewrite",
-                  "Replacement template. $NAME / $$$NAME splice the VERBATIM "
-                  "source bytes that metavariable captured (original spacing "
-                  "kept). Example: pattern 'assertEquals($A, $B)' rewrite "
-                  "'assertEqual($B, $A)' swaps the arguments at every call "
-                  "site. Every $NAME in the template must be bound by the "
-                  "pattern.").required(),
-        util::arg(&RewriteArgs::root, "path", "Directory to rewrite under (default: workspace root)."),
-        util::arg(&RewriteArgs::glob, "glob", "Optional filename glob filter, e.g. '*.py'."),
+                  "Template; $X/$$$X insert the captured text verbatim and "
+                  "must be bound by the pattern.").required(),
+        util::arg(&RewriteArgs::root, "path", "Directory (default workspace)."),
+        util::arg(&RewriteArgs::glob, "glob", "e.g. *.py"),
         util::arg(&RewriteArgs::apply, "apply",
-                  "false (default) = DRY RUN: show every before/after "
-                  "pair without touching disk. true = write the files "
-                  "(atomic per file). ALWAYS dry-run first and read the "
-                  "preview before applying."),
+                  "false = dry-run preview (do this first); true = write."),
         util::arg(&RewriteArgs::display_description, "display_description",
-                  "One-line summary shown in the UI. Optional."),
+                  "UI label."),
     };
     return spec;
 }
@@ -975,19 +954,10 @@ ExecResult run_rewrite(const Call& call, const RewriteArgs& a) {
 void register_structural_tools(Shells& sh,
                                const std::shared_ptr<DocRetriever>& sem) {
     sh.add("search_structural",
-           "Structural (AST-shape) code search — the layer between `grep` "
-           "(text) and `search_code` (meaning). Matches a code SHAPE with "
-           "metavariables, NEVER matching inside comments or string literals — "
-           "so it has none of grep's false positives from log strings, "
-           "docstrings, or same-named-but-unrelated tokens. Reach for it when "
-           "the query is a code PATTERN, not a literal string: all calls to a "
-           "function regardless of arguments (`foo($$$)`), a specific control-"
-           "flow shape (`if ($C) return $X;`), empty catch blocks "
-           "(`catch ($$$) {}`), self-assignments (`$X = $X`). For an exact "
-           "string/identifier use `grep`; for a concept you can't name use "
-           "`search_code`. When the code index is available, zero hits come "
-           "back with semantically-nearest leads (verified against disk), and "
-           "over-budget result sets render the most task-relevant files first.",
+           "Search for a code shape with metavariables, never matching inside "
+           "comments or strings: every call `foo($$$)`, `if ($$$C) return $X;`, "
+           "`catch ($$$) {}`, `$X = $X`. Use grep for literal text and "
+           "search_code for concepts.",
            kStructArgs().schema(),
            EffectSet{Effect::ReadFs},
            body<StructArgs>([sem](const Call& c, const StructArgs& a) {
@@ -996,18 +966,10 @@ void register_structural_tools(Shells& sh,
            /*token_budget=*/30'000);
 
     sh.add("rewrite_structural",
-           "Structural find-and-replace — the search_structural pattern "
-           "language as a REFACTORING engine. Matches a code shape and "
-           "replaces every occurrence with a template, splicing each "
-           "metavariable's VERBATIM captured source back in: pattern "
-           "'assertEquals($A, $B)' + rewrite 'assertEqual($B, $A)' swaps "
-           "arguments at every call site in one call. Token-precise byte "
-           "spans mean comments and string literals are never touched — "
-           "unlike sed/regex replace. Back-references constrain matches "
-           "('$X = $X' finds only self-assignments). Defaults to a DRY-RUN "
-           "preview of every before/after pair; re-run with apply:true to "
-           "write. Use `edit` for one-off changes; use THIS for the same "
-           "shape change across many sites.",
+           "Replace every match of a search_structural pattern with a "
+           "template, e.g. `assertEquals($A, $B)` -> `assertEqual($B, $A)` at "
+           "every call site; comments and strings are never touched. Dry run "
+           "by default; apply:true writes. Use edit for one-off changes.",
            kRewriteArgs().schema(),
            EffectSet{Effect::ReadFs, Effect::WriteFs},
            body<RewriteArgs>(run_rewrite, kRewriteArgs(), check_rewrite),

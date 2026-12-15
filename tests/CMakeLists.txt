@@ -49,6 +49,7 @@ add_executable(mcp_tests
     fuzzy_match_test.cpp
     shellx_test.cpp
     tool_robustness_test.cpp
+    tool_budget_test.cpp
 )
 target_link_libraries(mcp_tests PRIVATE mcp::mcp mcp::tools mcp_test_disk doctest::doctest Threads::Threads)
 include(${doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake)

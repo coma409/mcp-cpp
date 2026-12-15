@@ -445,6 +445,58 @@ int main() {
         std::puts("shared env: ok");
     }
 
+    // ── JobObserver: watched, adopted only when kept, forgotten when seen ──
+    {
+        struct Obs final : JobObserver {
+            std::mutex m;
+            std::vector<std::string> log;
+            std::function<void(JobEnd)> watch(const Call&, const std::string& id) override {
+                std::lock_guard lk(m); log.push_back("watch " + id);
+                return [](JobEnd) {};
+            }
+            void adopted(const std::string& id, const std::string&) override {
+                std::lock_guard lk(m); log.push_back("adopt " + id);
+            }
+            void forget(const std::string& id) override {
+                std::lock_guard lk(m); log.push_back("forget " + id);
+            }
+            bool has(const std::string& s) {
+                std::lock_guard lk(m);
+                for (auto& l : log) if (l == s) return true;
+                return false;
+            }
+        };
+        auto obs = std::make_shared<Obs>();
+        HostServices svc2 = svc;
+        svc2.job_observer = obs;
+        auto p2 = make_provider(svc2, ToolsetConfig{}, "local");
+
+        mcp::Json a = mcp::Json::object();
+        a["command"] = "exit 3";   // ends in the settle window: never a job
+        auto r = call(*p2, "process_start", a);
+        auto id = extract_id(r.text);
+        CHECK(obs->has("watch " + id));
+        CHECK(obs->has("forget " + id));
+        CHECK(!obs->has("adopt " + id));
+
+        a["command"] = "sleep 5";
+        r = call(*p2, "process_start", a);
+        id = extract_id(r.text);
+        CHECK(obs->has("watch " + id));
+        CHECK(obs->has("adopt " + id));
+        CHECK(contains(r.text, "told automatically"));
+        mcp::Json s = mcp::Json::object(); s["id"] = id;
+        (void)call(*p2, "process_stop", s);
+        CHECK(obs->has("forget " + id));
+
+        // Without an observer the tool says nothing about automatic reports.
+        auto r0 = call(*provider, "process_start", a);
+        CHECK(!contains(r0.text, "told automatically"));
+        mcp::Json s0 = mcp::Json::object(); s0["id"] = extract_id(r0.text);
+        (void)call(*provider, "process_stop", s0);
+        std::puts("job observer: ok");
+    }
+
     fs::remove_all(root);
     if (g_failures == 0) std::puts("ALL PASS");
     else std::fprintf(stderr, "%d CHECK(s) FAILED\n", g_failures);

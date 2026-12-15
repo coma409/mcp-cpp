@@ -328,6 +328,14 @@ struct Budgets {
     std::optional<std::chrono::seconds> wall;
 };
 
+/// How a background session ended, as ExecRequest::on_end reports it.
+struct JobEnd {
+    /// Exit code; 128+N for a signal; nullopt when the host can't say.
+    std::optional<int>        code;
+    std::chrono::milliseconds elapsed{0};
+    std::string               tail;   ///< newest output, at most ~2 KB
+};
+
 struct ExecRequest {
     Program                  program;
     std::optional<std::string> cwd;        // nullopt ⇒ the host's choice
@@ -339,6 +347,14 @@ struct ExecRequest {
     /// bounded window read() serves. The library never touches the file; it
     /// only shows the model the path the session reports (Session::log_path).
     bool                     keep_full_log = false;
+
+    /// Background sessions only: the host calls this ONCE, from any thread
+    /// and holding no lock of its own, after the program has ended (reaped,
+    /// pipe closed or given up on), with a JobEnd (code, run time, the
+    /// newest ~2 KB of output, which may repeat bytes read() returned).
+    /// Empty: no call. The library sets it only when the host gave it a
+    /// JobObserver (HostServices::job_observer).
+    std::function<void(JobEnd)> on_end;
 
     // No progress sink and no cancellation probe in the request. Both
     // describe the tool CALL, not the program, and the call already carries
@@ -517,6 +533,23 @@ private:
     const Call* call_;
 };
 
+/// Told when a background job (process_start, or a `shell` call its soft
+/// timeout turned into one) ends, so the host can tell the model instead of
+/// the model polling for it. Optional: null means nobody is told, as before.
+///
+/// The library calls watch() just before it starts a session that may
+/// become a job, and wires the result into ExecRequest::on_end. Only
+/// sessions later adopted() are jobs; forget() means the model has seen the
+/// end itself (process_stop, or a poll that reported the exit), so a report
+/// would only repeat it. All three may be called from any tool thread.
+struct JobObserver {
+    virtual ~JobObserver() = default;
+    [[nodiscard]] virtual std::function<void(JobEnd)> watch(const Call& call,
+                                                           const std::string& id) = 0;
+    virtual void adopted(const std::string& id, const std::string& command) = 0;
+    virtual void forget(const std::string& id) = 0;
+};
+
 struct HostServices {
     std::shared_ptr<MemoryStore>    memory;     // remember / forget / wipe
     std::shared_ptr<TodoSink>       todo;       // todo
@@ -546,6 +579,8 @@ struct HostServices {
     // library itself does no IO. Null ⇒ no filesystem, search or edit tools
     // (they can't run). The library has no disk implementation of its own.
     std::shared_ptr<FileSystem>     files;
+    // Background-job end reports (see JobObserver). Null ⇒ none.
+    std::shared_ptr<JobObserver>    job_observer;
 };
 
 

@@ -114,7 +114,7 @@ Session::Read read_for(const Call& call, Session& s, std::chrono::milliseconds w
 }  // namespace
 
 std::expected<StartedProc, std::string>
-start_logged(const Call& call, CallExec& exec, ExecRequest req) {
+start_logged(const Call& call, CallExec& exec, ExecRequest req, JobObserver* observer) {
     // The full log is the HOST's (ExecRequest::keep_full_log): its pump is
     // the one thread that sees every byte, so it can write them all without
     // racing a reader, and this library stays free of threads and file IO
@@ -122,16 +122,24 @@ start_logged(const Call& call, CallExec& exec, ExecRequest req) {
     // bounded at kRollingBytes; nothing that scrolls out of it is lost.
     req.max_output_bytes = kRollingBytes;
     req.keep_full_log    = true;
+    // The id is minted first so the host's end report can name it.
+    const std::string id =
+        call.with([](ToolState& s) { return "proc-" + std::to_string(s.next_proc++); });
+    if (observer) req.on_end = observer->watch(call, id);
     auto started = exec.start(req);
-    if (!started) return std::unexpected(started.error());
+    if (!started) {
+        if (observer) observer->forget(id);
+        return std::unexpected(started.error());
+    }
     StartedProc p;
-    p.id      = call.with([](ToolState& s) { return "proc-" + std::to_string(s.next_proc++); });
+    p.id      = id;
     p.log     = (*started)->log_path();
     p.session = std::move(*started);
     return p;
 }
 
-void register_proc(const Call& call, const StartedProc& p, const std::string& command) {
+void register_proc(const Call& call, const StartedProc& p, const std::string& command,
+                   JobObserver* observer) {
     call.with([&](ToolState& s) {
         auto e = std::make_shared<state::Proc>();
         e->id      = p.id;
@@ -140,6 +148,7 @@ void register_proc(const Call& call, const StartedProc& p, const std::string& co
         e->log     = p.log;
         s.procs.emplace(p.id, std::move(e));
     });
+    if (observer) observer->adopted(p.id, command);
 }
 
 void unregister_proc(const Call& call, const std::string& id) {
@@ -153,9 +162,8 @@ struct StartArgs { std::string command; std::string cwd = "."; };
 const util::ArgSpec<StartArgs>& kStartArgs() {
     static const util::ArgSpec<StartArgs> spec{
         util::arg(&StartArgs::command, "command",
-                  "Shell command to run as a persistent background process (dev "
-                  "server, file watcher, log tail).").required(),
-        util::arg(&StartArgs::cwd, "cwd", "Working directory, relative to the workspace root."),
+                  "Shell command to keep running.").required(),
+        util::arg(&StartArgs::cwd, "cwd", "Relative to the workspace."),
     };
     return spec;
 }
@@ -168,7 +176,8 @@ std::expected<StartArgs, ToolError> check_start(StartArgs a, const util::Bounds&
     return a;
 }
 
-ExecResult run_start(const Call& call, const StartArgs& args, CallExec& exec) {
+ExecResult run_start(const Call& call, const StartArgs& args, CallExec& exec,
+                     JobObserver* observer) {
     // Make room by dropping sessions whose program has ended. A model that
     // starts many short-lived processes and never calls process_stop would
     // otherwise hit the cap. Ended means reaped: there's nothing left to
@@ -215,7 +224,7 @@ ExecResult run_start(const Call& call, const StartArgs& args, CallExec& exec) {
     req.program          = {argv.front(), {argv.begin() + 1, argv.end()}};
     if (!args.cwd.empty()) req.cwd = args.cwd;
     req.env              = util::non_interactive_env();
-    auto started = start_logged(call, exec, std::move(req));
+    auto started = start_logged(call, exec, std::move(req), observer);
     if (!started) return std::unexpected(ToolError::spawn(started.error()));
     std::shared_ptr<Session> session = started->session;
     const std::string id = started->id;
@@ -229,7 +238,9 @@ ExecResult run_start(const Call& call, const StartArgs& args, CallExec& exec) {
     auto first = read_for(call, *session, kSettleWindow, kEarlyBytes, /*until_end=*/true);
 
     if (!first.running) {
-        // Ended within the settle window: no session is kept.
+        // Ended within the settle window: no session is kept, and this reply
+        // already says how it ended.
+        if (observer) observer->forget(id);
         auto rest = session->read(std::chrono::milliseconds{0}, kEarlyBytes);
         first.output += rest.output;
         if (rest.outcome) first.outcome = rest.outcome;
@@ -254,11 +265,14 @@ ExecResult run_start(const Call& call, const StartArgs& args, CallExec& exec) {
         return ToolOutput{std::move(text), std::nullopt};
     }
 
-    register_proc(call, *started, args.command);
+    register_proc(call, *started, args.command, observer);
 
     std::string text = "Started " + id + " (" + id + "): " + args.command
         + "\nStatus: running. Poll with process_poll \"" + id
         + "\", stop with process_stop." + log_line;
+    if (observer)
+        text += "\nWhen it exits you'll be told automatically (exit code + last "
+                "output); no need to poll just to wait for it.";
     if (!first.output.empty()) text += "\n\n" + first.output;
     return ToolOutput{std::move(text), std::nullopt};
 }
@@ -273,19 +287,18 @@ constexpr std::size_t kPollBudget = 30000;
 // is sliced so a cancel is noticed.
 const util::ArgSpec<PollArgs>& kPollArgs() {
     static const util::ArgSpec<PollArgs> spec{
-        util::arg(&PollArgs::id, "id", "Session id returned by process_start.").required(),
+        util::arg(&PollArgs::id, "id", "From process_start.").required(),
         util::arg(&PollArgs::max_chars, "max_chars",
-                  "Cap on bytes of new output returned this poll (most recent kept).")
+                  "Max new bytes (newest kept).")
             .range(1000, 30000),
         util::arg(&PollArgs::wait_ms, "wait_ms",
-                  "Block up to this long (ms) waiting for new output. Returns the "
-                  "instant output arrives or the process exits, so a big value is "
-                  "free for a quiet process.").range(0, 300000),
+                  "Wait up to this long for output; returns as soon as any "
+                  "arrives.").range(0, 300000),
     };
     return spec;
 }
 
-ExecResult run_poll(const Call& call, const PollArgs& args, CallExec&) {
+ExecResult run_poll(const Call& call, const PollArgs& args, CallExec&, JobObserver* observer) {
     const auto entry = find_entry(call, args.id);
     if (!entry)
         return std::unexpected(ToolError::not_found(
@@ -307,6 +320,8 @@ ExecResult run_poll(const Call& call, const PollArgs& args, CallExec&) {
     if (r.running) {
         text += " running (" + std::to_string(r.uptime.count()) + "s)";
     } else {
+        // The model sees the exit here; an end report would only repeat it.
+        if (observer) observer->forget(args.id);
         text += " exited";
         if (const auto code = exit_code_of(r.outcome)) text += " (exit " + std::to_string(*code) + ")";
     }
@@ -337,15 +352,16 @@ struct StopArgs { std::string id; };
 
 const util::ArgSpec<StopArgs>& kStopArgs() {
     static const util::ArgSpec<StopArgs> spec{
-        util::arg(&StopArgs::id, "id", "Session id to terminate and reap.").required(),
+        util::arg(&StopArgs::id, "id", "").required(),
     };
     return spec;
 }
 
-ExecResult run_stop(const Call& call, const StopArgs& args, CallExec&) {
+ExecResult run_stop(const Call& call, const StopArgs& args, CallExec&, JobObserver* observer) {
     // Out of the map first: from here this call is the only one that can
     // reach the session through the tools.
     const auto entry = take_entry(call, args.id);
+    if (entry && observer) observer->forget(args.id);
     if (!entry)
         return std::unexpected(ToolError::not_found(
             "unknown process session: " + args.id + live_session_hint(call)
@@ -370,28 +386,27 @@ ExecResult run_stop(const Call& call, const StopArgs& args, CallExec&) {
 
 } // namespace
 
-void register_process_tools(Shells& shells, const std::shared_ptr<Exec>& exec) {
+void register_process_tools(Shells& shells, const std::shared_ptr<Exec>& exec,
+                            const std::shared_ptr<JobObserver>& observer) {
     if (!exec) return;
 
     shells.add("process_start",
-        "Start a long-running background process (dev server, watcher, log tail) "
-        "and return a session id. Waits ~300ms so an immediate crash is reported "
-        "right away with its exit code and output; otherwise it keeps running for "
-        "process_poll (incremental output) and process_stop (cleanup).",
+        "Start a long-running background process (dev server, watcher) and "
+        "return a session id for process_poll / process_stop. An immediate "
+        "crash is reported right away."
+        + std::string{observer ? " Its exit is reported to you automatically, so don't poll just to wait." : ""},
         kStartArgs().schema(), EffectSet{Effect::Exec},
-        body<StartArgs>([exec](const Call& c, const StartArgs& a) { CallExec ce{*exec, c}; return run_start(c, a, ce); }, kStartArgs(), check_start), 4000);
+        body<StartArgs>([exec, observer](const Call& c, const StartArgs& a) { CallExec ce{*exec, c}; return run_start(c, a, ce, observer.get()); }, kStartArgs(), check_start), 4000);
     shells.add("process_poll",
-        "Fetch output produced by a background session SINCE THE LAST POLL, plus "
-        "its status (running + uptime, or exited + exit code). Blocks briefly for "
-        "new output. Reports if any output scrolled past the rolling buffer.",
+        "Get a background session's output since the last poll, and whether "
+        "it is still running or its exit code.",
         kPollArgs().schema(), EffectSet{Effect::Exec},
-        body<PollArgs>([exec](const Call& c, const PollArgs& a) { CallExec ce{*exec, c}; return run_poll(c, a, ce); }, kPollArgs()), static_cast<int>(kPollBudget));
+        body<PollArgs>([exec, observer](const Call& c, const PollArgs& a) { CallExec ce{*exec, c}; return run_poll(c, a, ce, observer.get()); }, kPollArgs()), static_cast<int>(kPollBudget));
     shells.add("process_stop",
-        "Terminate (SIGTERM→SIGKILL) and reap a background session, returning its "
-        "exit code and any final output not yet delivered by process_poll. Always "
-        "call this to clean up a session you started.",
+        "Stop a background session and return its exit code and final output. "
+        "Always clean up sessions you started.",
         kStopArgs().schema(), EffectSet{Effect::Exec},
-        body<StopArgs>([exec](const Call& c, const StopArgs& a) { CallExec ce{*exec, c}; return run_stop(c, a, ce); }, kStopArgs()), static_cast<int>(kPollBudget));
+        body<StopArgs>([exec, observer](const Call& c, const StopArgs& a) { CallExec ce{*exec, c}; return run_stop(c, a, ce, observer.get()); }, kStopArgs()), static_cast<int>(kPollBudget));
 }
 
 } // namespace mcp::tools::detail

@@ -327,12 +327,12 @@ const util::ArgSpec<ReadArgs>& kReadArgs() {
     static const util::ArgSpec<ReadArgs> spec = [] {
         util::ArgSpec<ReadArgs> s{
             util::arg(&ReadArgs::display_description, "display_description",
-                      "One-line summary shown in the UI. Optional."),
-            util::arg(&ReadArgs::raw_path, "path", "Absolute or relative path").advertise_required(),
-            util::arg(&ReadArgs::symbol, "symbol", "Read ONLY this symbol's definition + body (function/class/etc.), resolved to its enclosing block — no line numbers or `sed` needed. e.g. symbol=\"parse_args\"."),
-            util::arg(&ReadArgs::offset_in, "offset", "Start line (1-based). NEGATIVE = tail: offset:-50 returns the LAST 50 lines (like tail -n 50) — ideal for logs and build output, no need to know the file length."),
-            util::arg(&ReadArgs::limit_in, "limit", "Max lines"),
-            util::arg(&ReadArgs::end_line, "end_line", "Inclusive last line (Zed-style)"),
+                      "UI label."),
+            util::arg(&ReadArgs::raw_path, "path", "").advertise_required(),
+            util::arg(&ReadArgs::symbol, "symbol", "Return just this function/class/type's definition and body."),
+            util::arg(&ReadArgs::offset_in, "offset", "Start line (1-based); negative = last N lines."),
+            util::arg(&ReadArgs::limit_in, "limit", "Max lines."),
+            util::arg(&ReadArgs::end_line, "end_line", "Inclusive last line."),
         };
         s.tidy(&tidy_read_args).raw(&ReadArgs::raw);
         return s;}();
@@ -906,12 +906,11 @@ const util::ArgSpec<WriteArgs>& kWriteArgs() {
     static const util::ArgSpec<WriteArgs> spec = [] {
         util::ArgSpec<WriteArgs> s{
             util::arg(&WriteArgs::display_description, "display_description",
-                      "One-line summary shown in the UI. Optional."),
-            util::arg(&WriteArgs::raw_path, "file_path",
-                      "The absolute path to the file to write (must be absolute, not relative).")
+                      "UI label."),
+            util::arg(&WriteArgs::raw_path, "file_path", "Absolute path.")
                 .required("path required (received keys: {keys})"),
             // check_write_args rescues a body sent under another key.
-            util::arg(&WriteArgs::content, "content", "The content to write to the file.")
+            util::arg(&WriteArgs::content, "content", "")
                 .advertise_required(),
         };
         s.raw(&WriteArgs::raw);
@@ -1041,10 +1040,10 @@ struct ListDirArgs {
 const util::ArgSpec<ListDirArgs>& kListDirArgs() {
     static const util::ArgSpec<ListDirArgs> spec{
         util::arg(&ListDirArgs::display_description, "display_description",
-                  "One-line summary shown in the UI. Optional."),
-        util::arg(&ListDirArgs::root, "path", "Directory to list (default: cwd)"),
-        util::arg(&ListDirArgs::recursive, "recursive", "List recursively"),
-        util::arg(&ListDirArgs::max_depth, "max_depth", "Max depth for recursive listing").range(1, 16),
+                  "UI label."),
+        util::arg(&ListDirArgs::root, "path", "Default: cwd."),
+        util::arg(&ListDirArgs::recursive, "recursive", ""),
+        util::arg(&ListDirArgs::max_depth, "max_depth", "When recursive.").range(1, 16),
     };
     return spec;
 }
@@ -1131,9 +1130,8 @@ struct MoveArgs { std::string raw_source; std::string raw_destination; bool over
 
 const util::ArgSpec<MoveArgs>& kMoveArgs() {
     static const util::ArgSpec<MoveArgs> spec{
-        util::arg(&MoveArgs::raw_source, "source", "Workspace-relative or absolute source path.").required(),
-        util::arg(&MoveArgs::raw_destination, "destination",
-                  "Workspace-relative or absolute destination path.").required(),
+        util::arg(&MoveArgs::raw_source, "source", "").required(),
+        util::arg(&MoveArgs::raw_destination, "destination", "").required(),
         util::arg(&MoveArgs::overwrite, "overwrite", "Replace an existing destination."),
     };
     return spec;
@@ -1277,9 +1275,11 @@ ExecResult run_remove(const Call& call, const RemoveArgs& a) {
 // `read` emits a FLAT outline as a side effect for files >32 KiB; this is the
 // first-class, intentional "show me this file's SHAPE" tool: works at any
 // size, and NESTS entries by leading-indent depth so a class's methods sit
-// under it. Reuses the same def/heading pattern read's outline uses, so what
-// you see here is exactly what read would surface — just structured, with a
-// line number you can jump to via read(symbol=) or read(offset=).
+// under it. Reuses the same def/heading pattern read's outline uses. Each
+// entry carries its line RANGE when the end is knowable (`L120-184: fn f`:
+// brace matching, Python-style indentation, or heading-to-next-heading for
+// Markdown) and just `L120:` otherwise, so the model can read(start_line,
+// end_line) one entry without a second lookup. See outline::render_nested.
 
 struct OutlineArgs {
     std::string raw_path;
@@ -1309,7 +1309,7 @@ ExecResult run_outline(const Call& call, const OutlineArgs& a) {
 
     int total = 0;
     std::string tree = outline::render_nested(
-        content, static_cast<std::size_t>(a.max_entries), total);
+        content, static_cast<std::size_t>(a.max_entries), total, a.path->string());
 
     int lines = static_cast<int>(std::count(content.begin(), content.end(), '\n')) + 1;
     std::ostringstream out;
@@ -1337,7 +1337,7 @@ const util::ArgSpec<OutlineArgs>& kOutlineArgs() {
         util::ArgSpec<OutlineArgs> s{
             util::arg(&OutlineArgs::raw_path, "path", "File to outline.").required("`path` is required"),
             util::arg(&OutlineArgs::display_description, "display_description",
-                      "One-line summary shown in the UI. Optional."),
+                      "UI label."),
             util::arg(&OutlineArgs::max_entries, "max_entries", "Max symbols shown (default 400).")
                 .range(1, 2000),
         };
@@ -1347,39 +1347,15 @@ const util::ArgSpec<OutlineArgs>& kOutlineArgs() {
 
 void register_fs_tools(Shells& sh) {
     sh.add("read",
-        "Read a file from the filesystem. A plain read (no line range) "
-        "returns up to 2000 lines from the top; but when you pass a START "
-        "position (offset / start_line) WITHOUT an end, it returns a "
-        "FOCUSED ~250-line window (not the whole rest of the file) and the "
-        "footer tells you how many lines remain + the exact offset to page "
-        "\xe2\x80\x94 so paging stays cheap. For files over 32 KiB, "
-        "reading without an explicit line range returns a SYMBOL "
-        "OUTLINE (function / class / heading names with line "
-        "numbers) \xe2\x80\x94 or, if the file has no code "
-        "structure, its first 1 KiB \xe2\x80\x94 instead of the "
-        "full content; use start_line + end_line (or offset + "
-        "limit) on a follow-up read to fetch the specific section "
-        "you want. Best of all, pass `symbol` to read exactly one "
-        "function/class/type's definition and body (resolved to its "
-        "enclosing block) with no line arithmetic — use that instead "
-        "of computing ranges or shelling out to sed/head/tail. Include "
-        "a brief `display_description` so the user sees why you're reading."
-        " Each output line starts with its line number right-aligned in 6 "
-        "columns and a tab (like `cat -n`); that prefix is not file content, "
-        "so never copy it into an edit's old_text or new_text.",
+        "Read a file: up to 2000 lines, or a ~250-line window from a start. "
+        "Over 32 KiB without a range you get an outline; then use a range or "
+        "`symbol`. Lines carry a `N<tab>` prefix: never copy it into an edit.",
         kReadArgs().schema(), EffectSet{Effect::ReadFs},
         body<ReadArgs>(run_read, kReadArgs(), check_read_args), 80'000);
 
     sh.add("write",
-        "Writes a file to the local filesystem.\n\n"
-        "Usage:\n"
-        "- This tool will overwrite the existing file if there is one at the "
-        "provided path.\n"
-        "- If this is an existing file, you MUST use the Read tool first to "
-        "read the file's contents.\n"
-        "- Prefer the Edit tool for modifying existing files — it only sends "
-        "the diff. Only use this tool to create new files or for complete "
-        "rewrites.",
+        "Create or overwrite a file. For an existing file, read it first and "
+        "prefer `edit` unless rewriting it completely.",
         kWriteArgs().schema(), EffectSet{Effect::WriteFs},
         body<WriteArgs>(run_write, kWriteArgs(), check_write_args), 40'000);
 
@@ -1389,25 +1365,21 @@ void register_fs_tools(Shells& sh) {
         body<ListDirArgs>(run_list_dir, kListDirArgs()), 25'000);
 
     sh.add("outline",
-        "Show a file's SHAPE \xe2\x80\x94 a nested tree of its definitions "
-        "(functions / classes / structs / headings) with line numbers, and "
-        "NO bodies. The cheap \"what's in this file\" probe before reading: "
-        "one call maps a 2000-line source at a fraction of the context cost, "
-        "then jump to a symbol with read(symbol=) or read(offset=). Unlike "
-        "read's size-triggered outline, this works at any size and nests "
-        "methods under their class by indent depth.",
+        "A file's definitions (functions, classes, headings) as a nested tree "
+        "with line ranges and no bodies: a cheap map before reading. Then use "
+        "read with symbol or a line range.",
         kOutlineArgs().schema(), EffectSet{Effect::ReadFs},
         body<OutlineArgs>(run_outline, kOutlineArgs(), check_outline_args), 25'000);
 
     sh.add("move",
-        "Move or rename a file or directory within the workspace without invoking a shell. "
-        "The destination is never overwritten unless overwrite:true is explicit.",
+        "Move or rename a file or directory in the workspace; never overwrites "
+        "unless overwrite:true.",
         kMoveArgs().schema(), EffectSet{Effect::ReadFs, Effect::WriteFs},
         body<MoveArgs>(run_move, kMoveArgs(), check_move_args), 4'000);
 
     sh.add("remove",
-        "Remove a file or directory within the workspace without invoking a shell. "
-        "Non-empty directories require recursive:true; the workspace root is always refused.",
+        "Delete a file or directory in the workspace (non-empty dirs need "
+        "recursive:true).",
         kRemoveArgs().schema(), EffectSet{Effect::ReadFs, Effect::WriteFs},
         body<RemoveArgs>(run_remove, kRemoveArgs(), check_remove_args), 4'000);
 

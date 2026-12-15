@@ -1,8 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // outline.cpp — definition lines and symbol ranges, from text alone.
+//
+// No grammar: a definition is a line the outline regex accepts (functions,
+// classes, structs, headings, ...). Its END comes from block_end(): brace
+// matching that skips strings, raw strings and comments, or, when the
+// signature ends in `:`, the indented body. Markdown headings end before the
+// next heading of the same or higher level. render_nested() prints the tree
+// as `L<start>-<end>: <signature>` (just `L<start>:` when the end is unknown);
+// symbol_range() resolves one name for read(symbol=).
 #include "outline.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <format>
 #include <iterator>
@@ -539,8 +548,22 @@ symbol_range(std::string_view content, std::string_view symbol,
         def_line = start;
     }
 
+    return std::make_pair(def_line, block_end(lines, def_line, 400));
+}
+
+// The last line of the block a definition on `def_line` (1-based) opens.
+// Brace languages: the line where the braces opened from `def_line` balance
+// again. Indent languages (the signature ends in `:`): the last non-blank line
+// indented deeper than the def. A def that opens no block (a prototype) falls
+// back to the indent walk. The walk stops after `max_span` lines. `*closed`
+// (when given) says whether the end was actually found — false when the span
+// ran out or a brace-language def never opened a block.
+int block_end(const std::vector<std::string_view>& lines, int def_line,
+              int max_span, bool* closed) {
+    if (closed) *closed = false;
     const int n = static_cast<int>(lines.size());
-    constexpr int kMaxSpan = 400;
+    if (def_line < 1 || def_line > n) return def_line;
+    const int kMaxSpan = max_span;
 
     // Decide brace-scope vs indent-scope. A def is INDENT-scoped (Python /
     // Ruby / YAML-ish) when its signature line(s) open the block with `:`
@@ -564,7 +587,7 @@ symbol_range(std::string_view content, std::string_view symbol,
     }
 
     // Enclosing brace scope from the def line downward (brace-language path).
-    auto delta = [](std::string_view s) {
+    auto delta = [](std::string_view s, bool& opened) {
         int d = 0; bool in_str = false; char q = 0;
         for (std::size_t i = 0; i < s.size(); ++i) {
             char c = s[i];
@@ -605,15 +628,21 @@ symbol_range(std::string_view content, std::string_view symbol,
             if (c == '"' || c == '`') { in_str = true; q = c; continue; }
             if (c == '/' && i + 1 < s.size() && s[i+1] == '/') break;
             if (c == '#') break;
-            if (c == '{') ++d; else if (c == '}') --d;
+            if (c == '{') { ++d; opened = true; } else if (c == '}') --d;
         }
         return d;
     };
     int hi = def_line, fd = 0; bool started = false;
     if (!indent_scoped) {
         for (int ln = def_line; ln <= n && ln - def_line < kMaxSpan; ++ln) {
-            fd += delta(lines[ln - 1]); if (fd > 0) started = true; hi = ln;
-            if (started && fd <= 0) break;
+            bool opened = false;
+            fd += delta(lines[ln - 1], opened);
+            if (fd > 0 || opened) started = true;
+            hi = ln;
+            if (started && fd <= 0) { if (closed) *closed = true; break; }
+            // No `{` within a signature's reach: a prototype. The indent walk
+            // below decides `hi`, so scanning on would only cost time.
+            if (!started && ln - def_line >= 40) break;
         }
     }
     // Indent-scoped def, OR a brace-less prototype (never opened a block):
@@ -622,56 +651,331 @@ symbol_range(std::string_view content, std::string_view symbol,
     if (indent_scoped || !started) {
         std::size_t base_indent = lines[def_line-1].find_first_not_of(" \t");
         hi = def_line;
-        for (int ln = def_line + 1; ln <= n && ln - def_line < kMaxSpan; ++ln) {
+        int ln = def_line + 1;
+        for (; ln <= n && ln - def_line < kMaxSpan; ++ln) {
             const auto& s = lines[ln-1];
             std::size_t ind = s.find_first_not_of(" \t");
             if (ind == std::string_view::npos) { hi = ln; continue; }   // blank
             if (base_indent != std::string_view::npos && ind <= base_indent) break;
             hi = ln;
         }
+        // Dedent or end of file: found. A brace-less non-`:` def is a
+        // prototype; its "block" is a guess, so not reported as found.
+        if (closed && indent_scoped && (ln > n || ln - def_line < kMaxSpan))
+            *closed = true;
         // Trim trailing blank lines that the indent walk swallowed.
         while (hi > def_line && lines[hi-1].find_first_not_of(" \t")
                                     == std::string_view::npos) --hi;
     }
-    return std::make_pair(def_line, hi);
+    return hi;
 }
+
+namespace {
+
+constexpr auto npos = std::string_view::npos;
+
+std::string_view trim_ws(std::string_view s) {
+    auto b = s.find_first_not_of(" \t\r");
+    if (b == npos) return {};
+    auto e = s.find_last_not_of(" \t\r");
+    return s.substr(b, e - b + 1);
+}
+
+bool ident_char(char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+}
+
+std::string_view first_word(std::string_view t) {
+    std::size_t e = 0;
+    while (e < t.size() && ident_char(t[e])) ++e;
+    return t.substr(0, e);
+}
+
+// Words that open a statement, never a definition.
+bool is_statement_word(std::string_view w) {
+    static constexpr std::string_view k[] = {
+        "if", "else", "for", "foreach", "while", "do", "switch", "case",
+        "return", "throw", "catch", "try", "co_return", "co_await",
+        "co_yield", "delete", "new", "goto", "sizeof", "elif", "except",
+        "finally", "with", "assert", "yield", "await", "match", "loop",
+        "defer", "go", "select", "raise", "break", "continue", "unless",
+        "until", "when",
+    };
+    for (auto s : k) if (w == s) return true;
+    return false;
+}
+
+// What a definition's block holds: types and namespaces hold definitions,
+// function bodies hold statements.
+enum class DefKind { Scope, Func };
+
+// The kind of a keyword-led definition (`class X`, `pub fn f`, `def g`), or
+// nullopt when the line isn't led by a definition keyword.
+std::optional<DefKind> keyword_kind(std::string_view t) {
+    static const std::regex re(
+        R"(^(?:(?:pub(?:\([^)]*\))?|public|private|protected|internal|static|)"
+        R"(inline|virtual|async|export|default|abstract|final|sealed|partial|)"
+        R"(unsafe|extern(?:\s+"[^"]*")?)\s+|template\s*<[^>]*>\s*)*)"
+        R"((class|struct|enum|union|namespace|interface|trait|impl|module|mod|)"
+        R"(object|def|fn|function|func)\b)",
+        std::regex::ECMAScript | std::regex::optimize);
+    std::cmatch m;
+    if (!std::regex_search(t.data(), t.data() + t.size(), m, re)) return std::nullopt;
+    const std::string_view kw(m[1].first, static_cast<std::size_t>(m[1].length()));
+    if (kw == "def" || kw == "fn" || kw == "function" || kw == "func")
+        return DefKind::Func;
+    return DefKind::Scope;
+}
+
+// Last meaningful byte of a line, ignoring a trailing `#` comment.
+char trailing_char(std::string_view s) {
+    std::size_t e = s.find_last_not_of(" \t\r");
+    if (auto h = s.find('#'); h != npos && h > 0) {
+        std::size_t e2 = s.find_last_not_of(" \t", h - 1);
+        if (e2 != npos) e = e2;
+    }
+    return e == npos ? '\0' : s[e];
+}
+
+// Does the definition on line i (0-based) open an indented block (`:`)
+// rather than a braced one?
+bool opens_indent_block(const std::vector<std::string_view>& lines, int i) {
+    const int n = static_cast<int>(lines.size());
+    for (int k = i; k < n && k < i + 6; ++k) {
+        if (trailing_char(lines[k]) == ':') return true;   // def f(x={}):
+        if (lines[k].find('{') != npos) return false;
+    }
+    return false;
+}
+
+// The first `{` or `;` at paren depth 0 from line i on (strings and `//`
+// comments skipped), within a signature's reach; 0 when neither appears.
+char first_terminator(const std::vector<std::string_view>& lines, int i) {
+    const int n = static_cast<int>(lines.size());
+    int depth = 0;
+    for (int k = i; k < n && k < i + 40; ++k) {
+        const auto s = lines[k];
+        for (std::size_t j = 0; j < s.size(); ++j) {
+            const char c = s[j];
+            if (c == '"') {
+                for (++j; j < s.size() && s[j] != '"'; ++j) if (s[j] == '\\') ++j;
+                continue;
+            }
+            if (c == '/' && j + 1 < s.size() && s[j + 1] == '/') break;
+            if (c == '(' || c == '[') ++depth;
+            else if (c == ')' || c == ']') --depth;
+            else if (depth <= 0 && (c == '{' || c == ';')) return c;
+        }
+    }
+    return 0;
+}
+
+bool leads_keyword(std::string_view w) {
+    static constexpr std::string_view k[] = {
+        "pub", "public", "private", "protected", "internal", "static",
+        "inline", "virtual", "async", "export", "default", "abstract",
+        "final", "sealed", "partial", "unsafe", "extern", "template",
+        "class", "struct", "enum", "union", "namespace", "interface",
+        "trait", "impl", "module", "mod", "object", "def", "fn",
+        "function", "func",
+    };
+    for (auto s : k) if (w == s) return true;
+    return false;
+}
+
+// A function definition whose parameter list wraps:
+//     Plan make_plan(const Catalog& catalog,
+//                    const Limits& limits) {
+// Joins lines i.. until the parens balance (at most 12), then requires a
+// body `{` (same line or the next) and the outline def-pattern on the joined
+// text. Returns the signature's last line, or nullopt.
+std::optional<int> joined_signature(const std::vector<std::string_view>& lines, int i) {
+    const int n = static_cast<int>(lines.size());
+    const auto t = trim_ws(lines[i]);
+    const auto p = t.find('(');
+    if (p == npos) return std::nullopt;
+    // `x = f(` is an assignment or call, not a signature.
+    if (auto eq = t.find('='); eq != npos && eq < p && t.find("operator") == npos)
+        return std::nullopt;
+    std::string joined;
+    int depth = 0, k = i;
+    for (; k < n && k < i + 12; ++k) {
+        auto s = trim_ws(lines[k]);
+        if (auto c = s.find("//"); c != npos) s = trim_ws(s.substr(0, c));
+        for (char ch : s) { if (ch == '(') ++depth; else if (ch == ')') --depth; }
+        if (!joined.empty()) joined += ' ';
+        joined += s;
+        if (depth <= 0) break;
+        if (s.ends_with(';') || s.ends_with('{') || s.ends_with('}')) return std::nullopt;
+    }
+    if (depth != 0 || k == i || k >= n) return std::nullopt;
+    if (!joined.ends_with('{') && k + 1 < n && trim_ws(lines[k + 1]) == "{") joined += " {";
+    if (!joined.ends_with('{')) return std::nullopt;
+    if (!outline_line_is_def(joined)) return std::nullopt;
+    return k;
+}
+
+}  // namespace
 
 [[nodiscard]] std::string render_nested(std::string_view content,
                                         std::size_t max_entries,
-                                        int& total_defs) {
-    // Collect (indent_cols, line_no, signature) for each matching line.
-    struct Row { int cols; int line; std::string sig; };
+                                        int& total_defs,
+                                        std::string_view path) {
+    // Collect (indent_cols, line_no, signature, end) for each definition.
+    struct Row { int cols; int line; std::string sig; int end = 0; };
     std::vector<Row> rows;
-    int line_no = 0;
-    std::size_t start = 0;
+    std::vector<std::string_view> lines;
     total_defs = 0;
-    while (start <= content.size()) {
+    for (std::size_t start = 0; start <= content.size();) {
         std::size_t nl = content.find('\n', start);
-        std::string_view line = content.substr(
-            start, (nl == std::string_view::npos ? content.size() : nl) - start);
-        ++line_no;
-        if (outline_line_matches(line)) {
-            // indent width in columns (tab = 4) for depth bucketing
-            int cols = 0;
-            for (char c : line) {
-                if (c == ' ') ++cols;
-                else if (c == '\t') cols += 4;
-                else break;
-            }
-            std::size_t l = 0;
-            while (l < line.size() && (line[l] == ' ' || line[l] == '\t')) ++l;
-            auto trimmed = line.substr(l);
-            while (!trimmed.empty() && (trimmed.back() == ' '
-                       || trimmed.back() == '\t' || trimmed.back() == '\r'))
-                trimmed.remove_suffix(1);
-            if (!trimmed.empty()) {
-                ++total_defs;
-                if (rows.size() < max_entries)
-                    rows.push_back({cols, line_no, std::string{trimmed}});
-            }
-        }
-        if (nl == std::string_view::npos) break;
+        std::string_view ln = content.substr(
+            start, (nl == npos ? content.size() : nl) - start);
+        if (!ln.empty() && ln.back() == '\r') ln.remove_suffix(1);
+        lines.push_back(ln);
+        if (nl == npos) break;
         start = nl + 1;
+    }
+
+    // End line per row. Markdown: a heading runs to just before the next
+    // heading of the same or a higher level (fenced code ignored), else to
+    // the last non-blank line. Code: the block its definition opens.
+    const int n = static_cast<int>(lines.size());
+    auto lower_ext = [](std::string_view p) {
+        std::string e;
+        if (auto dot = p.rfind('.'); dot != std::string_view::npos
+            && p.find_first_of("/\\", dot) == std::string_view::npos)
+            for (char c : p.substr(dot))
+                e.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        return e;
+    };
+    const std::string ext = lower_ext(path);
+    const bool markdown = ext == ".md" || ext == ".markdown" || ext == ".mdx";
+    // Where a leading `#` is a comment or preprocessor line, not a heading.
+    static constexpr std::string_view kHashCode[] = {
+        ".py", ".pyi", ".sh", ".bash", ".zsh", ".rb", ".pl", ".pm", ".r",
+        ".c", ".h", ".cc", ".hh", ".cpp", ".hpp", ".cxx", ".hxx", ".ino",
+        ".cs", ".rs", ".m", ".mm", ".toml", ".yaml", ".yml", ".cmake", ".nim",
+    };
+    bool hash_is_code = false;
+    for (auto e : kHashCode) if (ext == e) hash_is_code = true;
+    // Indent languages: a definition is always keyword-led (def / class),
+    // so a bare call like `main()` is never one.
+    const bool keyword_only = ext == ".py" || ext == ".pyi" || ext == ".rb";
+
+    // Markdown heading level of line i (0-based), 0 if not a heading.
+    std::vector<int> level;
+    if (markdown) {
+        level.assign(lines.size(), 0);
+        bool fence = false;
+        for (int i = 0; i < n; ++i) {
+            auto s = lines[i];
+            auto b = s.find_first_not_of(" \t");
+            if (b == std::string_view::npos) continue;
+            auto t = s.substr(b);
+            if (t.starts_with("```") || t.starts_with("~~~")) { fence = !fence; continue; }
+            if (fence || b > 3) continue;
+            std::size_t h = 0;
+            while (h < t.size() && t[h] == '#') ++h;
+            if (h >= 1 && h <= 6 && h < t.size() && (t[h] == ' ' || t[h] == '\t'))
+                level[i] = static_cast<int>(h);
+        }
+    }
+    auto indent_cols = [](std::string_view s) {
+        int cols = 0;
+        for (char c : s) { if (c == ' ') ++cols; else if (c == '\t') cols += 4; else break; }
+        return cols;
+    };
+    auto add_row = [&](int idx, int end) {
+        ++total_defs;
+        if (rows.size() < max_entries)
+            rows.push_back({indent_cols(lines[idx]), idx + 1,
+                            std::string{trim_ws(lines[idx])}, end});
+    };
+
+    if (markdown) {
+        // A heading runs to just before the next heading of the same or a
+        // higher level, trailing blank lines dropped.
+        for (int i = 0; i < n; ++i) {
+            const int lv = level[i];
+            if (!lv) continue;
+            int stop = n;
+            for (int k = i + 1; k < n; ++k)
+                if (level[k] && level[k] <= lv) { stop = k; break; }
+            while (stop > i + 1 && trim_ws(lines[stop - 1]).empty()) --stop;
+            add_row(i, stop);
+        }
+    } else {
+        // Walk the file keeping the stack of open definitions. Inside a
+        // function body only keyword-led definitions (nested class / struct
+        // / fn / def) are listed: never statements or local variables.
+        struct Open { int end; DefKind kind; };
+        std::vector<Open> open;
+        bool in_doc = false; std::string_view doc_q;   // inside a """ / ''' string
+        for (int i = 0; i < n; ++i) {
+            while (!open.empty() && open.back().end < i + 1) open.pop_back();
+            const bool in_func = !open.empty() && open.back().kind == DefKind::Func;
+            const auto line = lines[i];
+            const auto t = trim_ws(line);
+            if (t.empty()) continue;
+            if (keyword_only) {   // triple-quoted strings span lines
+                for (std::size_t p = 0; p < t.size();) {
+                    if (!in_doc) {
+                        auto a = t.find("\"\"\"", p), b = t.find("'''", p);
+                        auto f = std::min(a, b);
+                        if (f == npos) break;
+                        in_doc = true; doc_q = t.substr(f, 3); p = f + 3;
+                    } else {
+                        auto f = t.find(doc_q, p);
+                        if (f == npos) break;
+                        in_doc = false; p = f + 3;
+                    }
+                }
+                if (in_doc || t.starts_with("\"\"\"") || t.starts_with("'''")
+                    || t.starts_with('"') || t.starts_with('\''))
+                    continue;
+            }
+            const char c0 = t.front();
+            if (c0 == '}' || c0 == ')' || c0 == ']' || c0 == ';' || c0 == '/'
+                || c0 == '*' || (c0 == '#' && hash_is_code))   // comments, cpp
+                continue;
+            const auto w = first_word(t);
+            if (c0 == '#') {   // a heading in a non-.md text file
+                if (outline_line_matches(line)) add_row(i, 0);
+                continue;
+            }
+            if (is_statement_word(w)) continue;
+            const auto kk = leads_keyword(w) ? keyword_kind(t) : std::nullopt;
+            if ((in_func || keyword_only) && !kk) continue;
+            int sig_end = i;
+            if (!kk && !outline_line_matches(line)) {
+                auto j = joined_signature(lines, i);
+                if (!j) continue;
+                sig_end = *j;
+            }
+            (void)sig_end;
+            // How the definition's body (if any) is delimited.
+            int end = 0;
+            if (opens_indent_block(lines, i)) {
+                bool closed = false;
+                const int e = block_end(lines, i + 1, n + 1, &closed);
+                if (closed) end = e;
+            } else {
+                const char term = first_terminator(lines, i);
+                if (term == ';' && !kk) {
+                    // No body. A variable (`x = ...;`) isn't worth a row; a
+                    // prototype (`int f(int);`) is, without a range.
+                    const auto eq = t.find('='), par = t.find('(');
+                    if (eq != npos && (par == npos || eq < par)) continue;
+                } else if (term == '{') {
+                    bool closed = false;
+                    const int e = block_end(lines, i + 1, n + 1, &closed);
+                    if (closed) end = e;
+                }
+            }
+            add_row(i, end);
+            if (end > i + 1)
+                open.push_back({end, kk ? *kk : DefKind::Func});
+        }
     }
 
     // Map distinct indent-column values → tree depth (0,1,2,…) so mixed
@@ -684,7 +988,10 @@ symbol_range(std::string_view content, std::string_view symbol,
         int depth = static_cast<int>(stack.size());
         stack.push_back(r.cols);
         for (int i = 0; i < depth; ++i) out += "  ";
-        std::format_to(std::back_inserter(out), "L{}: {}\n", r.line, r.sig);
+        if (r.end > r.line)
+            std::format_to(std::back_inserter(out), "L{}-{}: {}\n", r.line, r.end, r.sig);
+        else
+            std::format_to(std::back_inserter(out), "L{}: {}\n", r.line, r.sig);
     }
     return out;
 }

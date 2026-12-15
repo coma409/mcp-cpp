@@ -69,7 +69,7 @@ enum class BuildSystem { None, CMake, Cargo, Go, Node, Make };
 const util::ArgSpec<DiagnosticsArgs>& kDiagnosticsArgs() {
     static const util::ArgSpec<DiagnosticsArgs> spec{
         util::arg(&DiagnosticsArgs::display_description, "display_description",
-                  "One-line summary shown in the UI. Optional."),
+                  "UI label."),
         util::arg(&DiagnosticsArgs::command, "command",
                   "Custom build command. If omitted, auto-detects."),
     };
@@ -348,8 +348,8 @@ void register_test_tool(Shells& sh, const std::shared_ptr<Exec>& exec) {
     if (!exec) return;
 
     sh.add("test",
-        "Run focused project tests with structured pass/fail status, live output, filtering, repetition, and timeout. "
-        "Auto-detects CTest, Cargo, Go, npm, or Make; pass command for custom runners.",
+        "Run project tests with pass/fail status, filtering, repetition and a "
+        "timeout. Auto-detects CTest, Cargo, Go, npm or Make.",
         kTestArgs().schema(), EffectSet{Effect::Exec},
         body<TestArgs>([exec](const Call& c, const TestArgs& a) { CallExec ce{*exec, c}; return run_tests(c, a, ce); }, kTestArgs(), check_test), 40'000);
 }

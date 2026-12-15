@@ -60,9 +60,9 @@ struct GlobArgs {
 const util::ArgSpec<GlobArgs>& kGlobArgs() {
     static const util::ArgSpec<GlobArgs> spec{
         util::arg(&GlobArgs::display_description, "display_description",
-                  "One-line summary shown in the UI. Optional."),
-        util::arg(&GlobArgs::pattern, "pattern", "Glob pattern, e.g. *.cpp").required(),
-        util::arg(&GlobArgs::root, "path", "Root directory (default: cwd)"),
+                  "UI label."),
+        util::arg(&GlobArgs::pattern, "pattern", "e.g. *.cpp or src/**/*.ts").required(),
+        util::arg(&GlobArgs::root, "path", "Directory (default cwd)."),
     };
     return spec;
 }
@@ -185,9 +185,9 @@ struct FindDefinitionArgs {
 const util::ArgSpec<FindDefinitionArgs>& kFindDefinitionArgs() {
     static const util::ArgSpec<FindDefinitionArgs> spec{
         util::arg(&FindDefinitionArgs::display_description, "display_description",
-                  "One-line summary shown in the UI. Optional."),
-        util::arg(&FindDefinitionArgs::symbol, "symbol", "The symbol name to find").required(),
-        util::arg(&FindDefinitionArgs::root, "path", "Directory to search (default: cwd)"),
+                  "UI label."),
+        util::arg(&FindDefinitionArgs::symbol, "symbol", "").required(),
+        util::arg(&FindDefinitionArgs::root, "path", "Directory (default cwd)."),
     };
     return spec;
 }
@@ -459,17 +459,17 @@ std::string literal_alternation(std::string_view p) {
 const util::ArgSpec<GrepArgs>& kGrepArgs() {
     static const util::ArgSpec<GrepArgs> spec{
         util::arg(&GrepArgs::display_description, "display_description",
-                  "One-line summary shown in the UI. Optional."),
-        util::arg(&GrepArgs::pattern, "pattern", "Regex pattern to search for").required(),
-        util::arg(&GrepArgs::root, "path", "Directory to search (default: cwd)"),
-        util::arg(&GrepArgs::file_glob, "glob", "Filter files by glob. A bare pattern like `*.cpp` matches the filename anywhere; a slash pattern like `src/*.ts` or `**/test/*.py` matches the workspace-relative path."),
-        util::arg(&GrepArgs::case_arg, "case_sensitive", "Omit for smart case: an all-lowercase pattern matches any case, a pattern with an uppercase letter matches exactly. true/false forces it."),
-        util::arg(&GrepArgs::word, "word", "Whole-word match: `foo` won't match `foobar` or `do_foo`. Use for finding all USES of an identifier."),
-        util::arg(&GrepArgs::context_arg, "context", "`line` (default) = ±2 lines around each hit. `block` = the WHOLE enclosing function/block, so you rarely need a follow-up `read`. A number `0`-`60` = ±N lines (like grep -C N) (use `0` for match lines only — densest content view)."),
-        util::arg(&GrepArgs::output_arg, "output", "`content` (default) = matching lines with context. `files` = one path + match-count per line, no line bodies (the survey view: WHICH files touch X). `count` = per-file match counts only (the cheapest probe: HOW WIDESPREAD is X — run this before a bulk rewrite).").suggest({"content", "files", "count"}),
-        util::arg(&GrepArgs::offset, "offset", "Skip this many matches (for pagination)"),
-        util::arg(&GrepArgs::per_page, "limit", "Matches per page (default 20, max 200). Use this instead of piping to `head`.").range(1, kMaxPage),
-        util::arg(&GrepArgs::exclude, "exclude", "Drop hits whose line matches this regex (ECMAScript). Use this instead of piping to `grep -v`."),
+                  "UI label."),
+        util::arg(&GrepArgs::pattern, "pattern", "Regex.").required(),
+        util::arg(&GrepArgs::root, "path", "Directory (default cwd)."),
+        util::arg(&GrepArgs::file_glob, "glob", "e.g. *.cpp or src/*.ts"),
+        util::arg(&GrepArgs::case_arg, "case_sensitive", "Default: smart case."),
+        util::arg(&GrepArgs::word, "word", "Whole word (uses of an identifier)."),
+        util::arg(&GrepArgs::context_arg, "context", "`line` (\xc2\xb1" "2, default), `block` (whole enclosing function), or 0-60 lines."),
+        util::arg(&GrepArgs::output_arg, "output", "files/count: which files, how often.").suggest({"content", "files", "count"}),
+        util::arg(&GrepArgs::offset, "offset", "For paging."),
+        util::arg(&GrepArgs::per_page, "limit", "Per page.").range(1, kMaxPage),
+        util::arg(&GrepArgs::exclude, "exclude", "Drop lines matching this regex."),
     };
     return spec;
 }
@@ -1622,32 +1622,22 @@ ExecResult run_grep(const Call& call, const GrepArgs& a, Exec* exec) {
 
 void register_search_tools(Shells& sh, const std::shared_ptr<Exec>& exec) {
     sh.add("grep",
-        "Search for a regex pattern across files. Returns matches grouped by "
-        "file with 2 lines of context, each block headed by the enclosing "
-        "function/class when detectable (e.g. `### fn foo \xe2\x80\xba L12-14`). "
-        "Paginated 20 results per page (`limit` changes that). Smart case: lowercase patterns are "
-        "case-insensitive, any uppercase letter makes the match exact (override with case_sensitive). "
-        "Use offset for subsequent pages.",
+        "Regex search across files: matches grouped by file with context and "
+        "their enclosing function, 20 per page (page with offset). Smart case: "
+        "an uppercase letter makes it case-sensitive.",
         kGrepArgs().schema(), EffectSet{Effect::ReadFs},
         body<GrepArgs>([exec](const Call& c, const GrepArgs& a) { return run_grep(c, a, exec.get()); }, kGrepArgs(), check_grep), 30'000);
 
     sh.add("glob",
-        "Find files by glob pattern. Supports `*` (any run), `?` (one char), "
-        "`[abc]` classes, and bare substrings. A pattern with no slash matches "
-        "the FILENAME anywhere in the tree (`*.cpp`); a pattern containing a "
-        "slash matches the workspace-relative PATH (`src/*.ts`, `**/util/*.hpp`). "
-        "Case-insensitive on Windows.",
+        "Find files by glob (`*`, `?`, `[abc]`, `**`). Without a slash it "
+        "matches file names anywhere; with one, workspace-relative paths.",
         kGlobArgs().schema(), EffectSet{Effect::ReadFs},
         body<GlobArgs>(run_glob, kGlobArgs(), check_glob), 25'000);
 
     if (!exec) return;   // find_definition runs ripgrep
     sh.add("find_definition",
-        "Jump to where a symbol is DEFINED (function, class, struct, enum, "
-        "type) across the codebase, using curated per-language definition "
-        "patterns for C/C++, Python, JavaScript/TypeScript, Go, and Rust — so "
-        "it returns the declaration, not a ranked overview (that's `repo_map`). "
-        "To find USES of a symbol, use `grep` with word=true; for calls with a "
-        "specific shape use `search_structural`.",
+        "Find where a symbol (function, class, type) is defined across the "
+        "codebase. For its uses, grep with word=true.",
         kFindDefinitionArgs().schema(), EffectSet{Effect::ReadFs},
         body<FindDefinitionArgs>([exec](const Call& c, const FindDefinitionArgs& a) { CallExec ce{*exec, c}; return run_find_definition(c, a, ce); }, kFindDefinitionArgs(), check_find_definition_args), 25'000);
 }

@@ -98,7 +98,9 @@ public:
         if (hi_) p["maximum"] = *hi_;
         if (!required_) {
             const V& d = defaults.*member_;
-            if constexpr (std::same_as<V, bool> || std::same_as<V, int>) p["default"] = d;
+            // A zero / false / empty default is what an absent key means
+            // anyway; advertising it only costs schema bytes.
+            if constexpr (std::same_as<V, bool> || std::same_as<V, int>) { if (d) p["default"] = d; }
             else if constexpr (std::same_as<V, std::string>) { if (!d.empty()) p["default"] = d; }
         }
         props[key_] = std::move(p);

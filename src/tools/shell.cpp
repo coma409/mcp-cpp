@@ -380,7 +380,7 @@ std::string explain_exit_code(int code) {
 #endif
 }
 
-ExecResult run_bash(const BashArgs& a, CallExec& exec) {
+ExecResult run_bash(const BashArgs& a, CallExec& exec, JobObserver* observer = nullptr) {
     const std::string& cmd_str = a.command;
     const int           tmo_s   = a.timeout;
 
@@ -448,7 +448,7 @@ ExecResult run_bash(const BashArgs& a, CallExec& exec) {
     if (!a.kill_on_timeout) {
         ExecRequest sreq = ereq;
         sreq.budgets = {};   // we keep the clocks; the session must outlive them
-        if (auto st = start_logged(exec.call(), exec, std::move(sreq))) {
+        if (auto st = start_logged(exec.call(), exec, std::move(sreq), observer)) {
             ran = true;
             // No clock of our own (R4): the session reports its age by the
             // HOST's clock (Read::uptime), and idleness is counted in empty
@@ -506,7 +506,8 @@ ExecResult run_bash(const BashArgs& a, CallExec& exec) {
                     break;
                 }
             }
-            if (bg) register_proc(exec.call(), *bg, a.command);
+            if (bg) register_proc(exec.call(), *bg, a.command, observer);
+            else if (observer) observer->forget(st->id);   // ended in this call
         }
     }
     if (!ran) res = exec.run(ereq);
@@ -765,45 +766,26 @@ const util::ArgSpec<BashArgs>& kBashArgs() {
     static const util::ArgSpec<BashArgs> spec = [] {
         util::ArgSpec<BashArgs> s{
             util::arg(&BashArgs::display_description, "display_description",
-                      "One-line summary shown in the UI — e.g. 'Run the test suite'. "
-                      "Optional but strongly recommended."),
-            util::arg(&BashArgs::command_in, "command", "The shell command to execute")
-                .shape(json{{"type", "string"}, {"description", "The shell command to execute"}})
+                      "UI label."),
+            util::arg(&BashArgs::command_in, "command", "Command to execute.")
+                .shape(json{{"type", "string"}})
                 .required("command required"),
             util::arg(&BashArgs::cd, "cd",
-                    "Working directory to run the command in (a real chdir in the "
-                    "child, so relative paths and the command's own $PWD are "
-                    "correct). Must be an existing directory inside the workspace. "
-                    "Use this instead of starting the command with `cd dir &&`. "
-                    "Without it, the command starts in the directory the previous "
-                    "shell call ended in (if inside the workspace); env vars do "
-                    "NOT persist between calls."),
+                    "Dir to run in, instead of `cd dir &&`. Env vars don't persist."),
             util::arg(&BashArgs::on_timeout_in, "on_timeout",
-                    "What happens when the timeout elapses: \"background\" (default) "
-                    "keeps the command running as a process session you can "
-                    "process_poll/process_stop; \"kill\" stops it."),
+                    "\"background\" (default; then process_poll) or \"kill\"."),
             util::arg(&BashArgs::env_in, "env",
-                    "Extra environment variables for THIS command, e.g. "
-                    "{\"CI\":\"1\",\"RUST_LOG\":\"debug\"}. Layered on top of the "
-                    "inherited environment (your values win). The tool already "
-                    "forces a clean non-interactive env (NO_COLOR, PAGER=cat, "
-                    "GIT_TERMINAL_PROMPT=0, TERM=dumb, …) so output is quiet and "
-                    "nothing blocks on a prompt — only set this to add/override.")
+                    "Extra env vars (already non-interactive).")
                 .shape(json{{"type","object"}, {"additionalProperties", {{"type","string"}}}}),
-            util::arg(&BashArgs::timeout_in, "timeout", "Timeout in seconds (max 600). Applies to silence and to total time; on expiry the command keeps running in the background (see on_timeout). If omitted, 60s."),
+            util::arg(&BashArgs::timeout_in, "timeout",
+                    "Seconds, max 600, default 60; then see on_timeout."),
             util::arg(&BashArgs::timeout_ms_in, "timeout_ms",
-                    "Alternative timeout in milliseconds (rounded up to seconds)."),
+                    "Timeout in ms instead."),
             util::arg(&BashArgs::head_lines, "head_lines",
-                    "Return only the FIRST N lines of output to you. Use this "
-                    "instead of piping to `head`: the pipe throws the rest away "
-                    "before the terminal card sees it, so the user loses output "
-                    "they were watching — this bounds only what reaches you, "
-                    "and the card still shows everything.").range(0, 2000),
+                    "Show you only the first N lines (user sees all); not "
+                    "`| head`.").range(0, 2000),
             util::arg(&BashArgs::tail_lines, "tail_lines",
-                    "Return only the LAST N lines of output to you (the usual "
-                    "choice for build/test logs, where the failure is at the "
-                    "end). Use this instead of piping to `tail`. Combine with "
-                    "head_lines to get both ends with the middle elided.").range(0, 2000),
+                    "Last N lines; not `| tail`.").range(0, 2000),
         };
         return s;}();
     return spec;
@@ -811,7 +793,8 @@ const util::ArgSpec<BashArgs>& kBashArgs() {
 
 } // namespace
 
-void register_shell_tools(Shells& sh, const std::shared_ptr<Exec>& exec) {
+void register_shell_tools(Shells& sh, const std::shared_ptr<Exec>& exec,
+                          const std::shared_ptr<JobObserver>& observer) {
     if (!exec) return;   // no way to run anything → no shell tool
 
     sh.add("shell",
@@ -823,15 +806,13 @@ void register_shell_tools(Shells& sh, const std::shared_ptr<Exec>& exec) {
         "POSIX-only commands (`uname`, `cat /etc/os-release`, `sw_vers`, `ls`, "
         "`grep`, `sed`, `awk`, heredocs) will fail.",
 #else
-        "Executes a shell command and returns its combined output. The "
-        "command runs under the operating-system shell (POSIX /bin/sh on "
-        "Linux and macOS), not bash — keep commands portable and avoid "
-        "bashisms. Output is truncated at 30k chars.",
+        "Run a command under POSIX /bin/sh (not bash: avoid bashisms) and "
+        "return combined output, truncated at 30k chars.",
 #endif
         kBashArgs().schema(), EffectSet{Effect::Exec},
-        body<BashArgs>([exec](const Call& c, const BashArgs& a) {
+        body<BashArgs>([exec, observer](const Call& c, const BashArgs& a) {
                 CallExec ce{*exec, c};
-                return run_bash(a, ce);
+                return run_bash(a, ce, observer.get());
             },
                        kBashArgs(), check_bash_args), 30'000);
 }

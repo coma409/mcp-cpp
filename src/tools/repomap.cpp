@@ -525,12 +525,12 @@ struct RepoMapArgs {
 
 const util::ArgSpec<RepoMapArgs>& kRepoMapArgs() {
     static const util::ArgSpec<RepoMapArgs> spec{
-        util::arg(&RepoMapArgs::focus, "focus", "Keywords / symbol names to personalize the ranking around (like aider's chat-file boost). Optional."),
-        util::arg(&RepoMapArgs::root, "path", "Root directory (default: workspace root)"),
-        util::arg(&RepoMapArgs::budget, "budget", "Output byte budget, 1000-60000 (default 8000 ≈ 2k tokens)")
+        util::arg(&RepoMapArgs::focus, "focus", "Task keywords or symbols to rank around."),
+        util::arg(&RepoMapArgs::root, "path", "Directory (default workspace)."),
+        util::arg(&RepoMapArgs::budget, "budget", "Output bytes.")
             .range(1000, 60000),
         util::arg(&RepoMapArgs::display_description, "display_description",
-                  "One-line summary shown in the UI. Optional."),
+                  "UI label."),
     };
     return spec;
 }
@@ -683,12 +683,10 @@ ExecResult run_repo_map(const Call& call, RepoMapArgs a) {
 
 void register_repo_map_tool(Shells& sh) {
     sh.add("repo_map",
-        "Token-budgeted ranked map of the codebase: every source file scored "
-        "by PageRank over the definition/reference graph, top files rendered "
-        "with their definition signatures (name + line). THE tool to call "
-        "FIRST in a large or unfamiliar repository — one call replaces a "
-        "dozen exploratory read/grep rounds. Pass `focus` (task keywords or "
-        "symbol names) to re-center the ranking on your task.",
+        "Ranked map of the codebase from an identifiers graph, so it works "
+        "even on DSL files no parser handles: top files with their "
+        "definition signatures and lines. Call it first in a large or "
+        "unfamiliar repo; `focus` re-centers it on your task.",
         kRepoMapArgs().schema(),
         EffectSet{Effect::ReadFs},
         body<RepoMapArgs>(run_repo_map, kRepoMapArgs()), 60'000);

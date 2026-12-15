@@ -50,7 +50,7 @@ ArgSpec<RetrieveArgs> retrieve_spec(const char* tool, const char* query_desc, co
             .required(std::string{tool} + ": `query` is required."),
         arg(&RetrieveArgs::k, "k", k_desc).range(1, 20),
         arg(&RetrieveArgs::display_description, "display_description",
-            "One-line summary shown in the UI. Optional."),
+            "UI label."),
     };
 }
 }  // namespace
@@ -68,7 +68,7 @@ struct TodoArgs {
 void register_todo_tool(Shells& sh, const std::shared_ptr<TodoSink>& sink) {
     auto spec = share(ArgSpec<TodoArgs>{
         arg(&TodoArgs::display_description, "display_description",
-            "One-line summary shown in the UI. Optional."),
+            "UI label."),
         arg(&TodoArgs::todos, "todos")
             .shape(Json{{"type", "array"},
                         {"items", {{"type", "object"},
@@ -127,7 +127,7 @@ void register_skill_tool(Shells& sh, const std::shared_ptr<SkillResolver>& res) 
         arg(&SkillArgs::name, "name", "Exact skill name from the catalog.")
             .required("skill: `name` is required."),
         arg(&SkillArgs::display_description, "display_description",
-            "One-line summary shown in the UI. Optional."),
+            "UI label."),
     });
     sh.add(
         "skill",
@@ -149,23 +149,12 @@ void register_skill_tool(Shells& sh, const std::shared_ptr<SkillResolver>& res) 
 void register_search_docs_tool(Shells& sh, const std::shared_ptr<DocRetriever>& ret) {
     if (!ret) return;
     auto spec = share(retrieve_spec("search_docs", "Natural-language or keyword query.",
-        "Number of passages to return (default 6, max 20). Raise to 10-15 for "
-        "BROAD/survey questions (\"how does X work end-to-end\", \"what are all "
-        "the Y\") where one facet per passage isn't enough; keep the default "
-        "for pinpoint lookups."));
+        "Passages (default 6); 10-15 for broad questions."));
     sh.add(
         "search_docs",
-        "Search the user's KNOWLEDGE BASE — their documentation, your installed "
-        "SKILLS, and your LEARNED MEMORY (facts remembered across sessions) — "
-        "and return the most relevant passages, each tagged with its source "
-        "(docs:/skill:/memory:) and path. This is separate from source code.\n"
-        "CALL THIS when the user references project conventions, past decisions, "
-        "domain terms, an in-house tool/DSL, or anything you might have stored "
-        "or been given docs about — even if no docs directory is configured, "
-        "skills and learned memory are always indexed and searchable. A hit on "
-        "a skill:// path means a SKILL covers that topic: activate it with the "
-        "`skill` tool. Cheaper and more precise than guessing from training "
-        "data on anything project-specific.",
+        "Search the user's docs, skills and remembered facts (not code) for "
+        "conventions, past decisions or in-house tools instead of guessing. A "
+        "skill:// hit means: load it with `skill`.",
         spec->schema(),
         EffectSet{Effect::Net},
         spec_body(spec, [ret](const RetrieveArgs& a) -> mcp::cap::Result {
@@ -201,16 +190,11 @@ void register_search_code_tool(Shells& sh, const std::shared_ptr<DocRetriever>& 
     if (!ret) return;
     auto spec = share(retrieve_spec("search_code",
         "Natural-language description of the code you're looking for.",
-        "Number of code passages to return (default 6, max 20). Raise to 10-15 "
-        "when tracing a feature across MANY files (\"everywhere we handle "
-        "retries\"); keep the default when hunting one function."));
+        "Passages (default 6); 10-15 to trace a feature across files."));
     sh.add(
         "search_code",
-        "Semantic search over SOURCE CODE by meaning, not literal text. Use "
-        "when you don't know the identifier: conceptual queries (\"where is "
-        "retry backoff handled\", \"code that validates auth tokens\") "
-        "match relevant functions even with zero shared keywords. For exact "
-        "names/strings, grep is better.",
+        "Search source code by meaning (\"where is retry backoff handled\") "
+        "when you don't know the identifier. For exact names, use grep.",
         spec->schema(),
         EffectSet{Effect::ReadFs, Effect::Net},
         spec_body(spec, [ret](const RetrieveArgs& a) -> mcp::cap::Result {
@@ -270,24 +254,19 @@ void register_task_tool(Shells& sh, const std::shared_ptr<SubagentRunner>& runne
             .required("task: `prompt` is required."),
         arg(&TaskArgs::agent_type, "agent_type", type_desc).suggest(std::move(types)),
         arg(&TaskArgs::session_id, "session_id",
-            "Continue the subagent whose report gave this id (it keeps its context): "
-            "send only the follow-up, e.g. what it left unfinished. Omit for a new one."),
+            "Continue that subagent (it keeps its context); send only the "
+            "follow-up. Omit for a new one."),
         arg(&TaskArgs::model, "model",
-            "Model for a new subagent, only when the user asks for one. Omit to use "
-            "the configured model for this agent type. Not allowed with session_id."),
+            "Only when the user asks for one; not with session_id."),
         arg(&TaskArgs::display_description, "display_description",
-            "One-line summary shown in the UI. Optional."),
+            "UI label."),
     });
     sh.add(
         "task",
-        "Spawn an autonomous subagent with its own context window. It returns ONE "
-        "report, which starts with its outcome and a session_id. It does not see "
-        "this conversation: put every file path, requirement and constraint in "
-        "`prompt`. Delegate self-contained work that needs several steps (a broad "
-        "search, a review, an implementation slice with its own files); do a one- "
-        "or two-call lookup yourself. Parallel subagents must not edit the same "
-        "files. If a report says `partial`, continue that subagent with its "
-        "session_id and say what remains, instead of starting over.",
+        "Run a subagent; it returns one report and a session_id. It can't see "
+        "this conversation: put every path and constraint in `prompt`. Delegate "
+        "multi-step work, not lookups; parallel subagents must not edit the "
+        "same files.",
         spec->schema(),
         EffectSet{Effect::ReadFs, Effect::Net},
         spec_body(spec, [runner](const Call& call, const TaskArgs& a) -> mcp::cap::Result {

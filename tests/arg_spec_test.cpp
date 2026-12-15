@@ -41,6 +41,8 @@ TEST_CASE("arg_spec: the schema says what the decoder does") {
     CHECK(s["properties"]["depth"]["minimum"] == 1);
     CHECK(s["properties"]["depth"]["maximum"] == 8);
     CHECK(s["properties"]["depth"]["default"] == 3);
+    // A zero / false / empty default means the same as an absent key: omitted.
+    CHECK(!s["properties"]["all"].contains("default"));
     CHECK(s["properties"]["all"]["type"] == "boolean");
     CHECK(s["properties"]["tags"]["type"] == "array");
 }

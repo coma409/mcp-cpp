@@ -50,8 +50,8 @@ void register_all(Shells& shells, const HostServices& svc, ToolsetConfig cfg) {
 
     if (cfg.filesystem) register_fs_tools(shells);
     if (cfg.shell) {
-        register_shell_tools(shells, svc.exec);
-        register_process_tools(shells, svc.exec);
+        register_shell_tools(shells, svc.exec, svc.job_observer);
+        register_process_tools(shells, svc.exec, svc.job_observer);
     }
     if (cfg.search) {
         register_search_tools(shells, svc.exec);
