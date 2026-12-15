@@ -50,6 +50,10 @@ struct Bounds {
 // True when the canonical `canon_target` is at or under one of b.deny_roots.
 [[nodiscard]] bool is_denied(const fs::path& canon_target, const Bounds& b);
 
+// True when one of b.deny_roots sits at or under the canonical `canon_root`:
+// a walk from there would reach something masked.
+[[nodiscard]] bool contains_denied(const fs::path& canon_root, const Bounds& b);
+
 // A Bounds from the state's fields. An empty workspace means the cwd.
 [[nodiscard]] Bounds bounds_from(FileSystem& files, const fs::path& workspace,
                                  std::vector<fs::path> read_roots, fs::path home = {});

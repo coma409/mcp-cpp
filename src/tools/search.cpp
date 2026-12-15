@@ -250,6 +250,13 @@ check_find_definition_args(FindDefinitionArgs a, const util::Bounds&) {
 ExecResult run_find_definition(const Call& call, const FindDefinitionArgs& a, CallExec& exec) {
     auto wp = util::make_readable_dir_checked(a.root, "find_definition", bounds(call));
     if (!wp) return std::unexpected(std::move(wp.error()));
+    // Same rule as grep: a masked path under the root means the gated walk.
+    bool masked_inside = false;
+    {
+        std::error_code ec;
+        const auto canon = call.fs().canonical(wp->path(), ec);
+        masked_inside = !ec && util::contains_denied(canon, bounds(call));
+    }
 
     std::string esc;
     esc.reserve(a.symbol.size() * 2);
@@ -269,7 +276,7 @@ ExecResult run_find_definition(const Call& call, const FindDefinitionArgs& a, Ca
         "const|let|var|type|interface|export|func|fn|trait|mod|static)\\s+"
         + esc + "\\b|#define\\s+" + esc + "\\b|\\b\\w[\\w:*&<> ]*\\s+" + esc + "\\s*\\(";
 
-    if (have_rg(call, exec)) {
+    if (!masked_inside && have_rg(call, exec)) {
         // Pass every argument via argv — the pattern contains regex meta
         // (|, (), \b, <, >, *) that a shell string would mangle or, worse,
         // interpret. argv form reaches rg byte-for-byte.
@@ -402,6 +409,9 @@ struct GrepArgs {
     // Drop hits whose line matches this regex (like `| grep -v PAT`). The
     // line stays as context, so the block around a kept hit is unchanged.
     std::string exclude;
+    // Not an argument: `-g !name` pairs for the host's private file names,
+    // set by run_grep so ripgrep skips what the read tools refuse.
+    std::vector<std::string> mask_globs;
     // Output mode: Content (default) renders matching lines w/ context;
     // FilesOnly renders one path + match-count per line (rg -l — the survey
     // shape: "which files touch X" without the line noise); Count renders
@@ -976,6 +986,7 @@ ExecResult run_ripgrep_counts(const GrepArgs& a, CallExec& exec) {
     if (a.pattern.find('\n') != std::string::npos || a.pattern.find("\\n") != std::string::npos)
         argv.push_back("-U");
     for (const auto& g : util::skip_dir_rg_globs(a.file_glob)) argv.push_back(g);
+    for (const auto& g : a.mask_globs) argv.push_back(g);
     if (!a.file_glob.empty()) { argv.push_back("-g"); argv.push_back(a.file_glob); }
     argv.push_back("--");
     argv.push_back(a.pattern);
@@ -1071,6 +1082,7 @@ ExecResult run_ripgrep(const GrepArgs& a, CallExec& exec) {
     // cold cache, and scans them outright when there's no .gitignore. Match
     // should_skip_dir() exactly so grep behaves identically on both backends.
     for (const auto& g : util::skip_dir_rg_globs(a.file_glob)) argv.push_back(g);
+    for (const auto& g : a.mask_globs) argv.push_back(g);
     if (!a.file_glob.empty()) {
         argv.push_back("-g");
         argv.push_back(a.file_glob);
@@ -1612,13 +1624,30 @@ ExecResult run_grep(const Call& call, const GrepArgs& a, Exec* exec) {
             + "."));
     GrepArgs gated = std::move(tidy);
     gated.root = wp->string();
+    // What the read tools refuse, ripgrep must skip. Private names are
+    // basenames, which rg's `-g !name` matches at any depth. A masked path
+    // inside the searched tree has no such glob (rg anchors `/x` to its cwd,
+    // not the root), so then the built-in walker searches instead: it walks
+    // through the host's FileSystem, which leaves masked entries out.
+    const auto bnd = bounds(call);
+    for (const auto& n : bnd.private_names) {
+        gated.mask_globs.push_back("-g");
+        gated.mask_globs.push_back("!" + n);
+    }
+    bool masked_inside = false;
+    {
+        std::error_code ec;
+        const auto canon = call.fs().canonical(wp->path(), ec);
+        masked_inside = !ec && util::contains_denied(canon, bnd);
+    }
 
     // Block mode (context:"block") needs the file content in hand to expand a
     // hit to its enclosing brace scope — the builtin scanner always has it, so
     // force that path (ripgrep's --json gives only ±C fixed context).
     std::optional<CallExec> ce;
     if (exec) ce.emplace(*exec, call);
-    const bool use_builtin = a.block || !ce || detect_backend(call, *ce) != Backend::Ripgrep;
+    const bool use_builtin = a.block || masked_inside || !ce
+                             || detect_backend(call, *ce) != Backend::Ripgrep;
     auto r = use_builtin ? run_builtin(call, gated) : run_ripgrep(gated, *ce);
     if (r.has_value()) r->text = util::to_valid_utf8(std::move(r->text));
     return r;

@@ -210,6 +210,12 @@ bool is_denied(const fs::path& canon_target, const Bounds& b) {
     return false;
 }
 
+bool contains_denied(const fs::path& canon_root, const Bounds& b) {
+    for (const auto& d : b.deny_roots)
+        if (path_at_or_under(d, canon_root)) return true;
+    return false;
+}
+
 // ── Read-only allowlist roots ───────────────────────────────────────────
 namespace {
 
@@ -296,8 +302,19 @@ make_readable_path_checked(std::string_view raw, std::string_view tool_name, con
             "{} refused: '{}' matches the private files list (secrets like .env, "
             "keys and certificates). Ask the user for the value you need instead.",
             tool_name, std::string{raw})));
-    if (is_within_workspace(p.path(), b) || is_read_allowlisted(p.path(), b))
+    if (is_within_workspace(p.path(), b) || is_read_allowlisted(p.path(), b)) {
+        // The deny list carves out of the project too: a Masked `secrets/`
+        // in the repo reads back empty to a command, so `read` must not be
+        // the way around it.
+        std::error_code dec;
+        const auto canon = b.files->canonical(p.path(), dec);
+        if (!dec && is_denied(canon, b))
+            return std::unexpected(ToolError::denied(std::format(
+                "{} refused: '{}' is masked (credentials and paths the sandbox hides "
+                "from commands). Ask the user for the value you need instead.",
+                tool_name, std::string{raw})));
         return WorkspacePath{std::move(p)};
+    }
     // Name the ACTUAL readable roots. Observed failure: skills live in
     // ~/.agents/skills but the model GUESSED ~/.xibe/skills/<name> (a
     // sibling dialect root that happens not to exist) and the old message
