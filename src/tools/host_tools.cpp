@@ -230,6 +230,8 @@ struct TaskArgs {
     std::string agent_type = "general";
     std::string session_id;
     std::string model;
+    bool background = false;
+    bool stop = false;
     std::string display_description;
 };
 }  // namespace
@@ -239,7 +241,7 @@ void register_task_tool(Shells& sh, const std::shared_ptr<SubagentRunner>& runne
     // Built-in five + any host-defined types (user-authored agents), listed
     // so they're discoverable in the schema the model sees.
     std::vector<std::string> types{"explorer", "reviewer", "tester", "coder", "general"};
-    std::string type_desc = "Subagent specialisation (default general).";
+    std::string type_desc = "Role (default general).";
     if (auto extra = runner->extra_agent_types(); !extra.empty()) {
         type_desc += " User-defined:";
         for (auto& t : extra) {
@@ -250,14 +252,15 @@ void register_task_tool(Shells& sh, const std::shared_ptr<SubagentRunner>& runne
     }
     // suggest, not one_of: the runner decides what an unknown type means.
     auto spec = share(ArgSpec<TaskArgs>{
-        arg(&TaskArgs::prompt, "prompt", "Complete, self-contained task description.")
-            .required("task: `prompt` is required."),
+        arg(&TaskArgs::prompt, "prompt", "Complete, self-contained task description."),
         arg(&TaskArgs::agent_type, "agent_type", type_desc).suggest(std::move(types)),
         arg(&TaskArgs::session_id, "session_id",
-            "Continue that subagent (it keeps its context); send only the "
-            "follow-up. Omit for a new one."),
+            "Continue that subagent; messages it if still running."),
         arg(&TaskArgs::model, "model",
-            "Only when the user asks for one; not with session_id."),
+            "Only if the user asks; not with session_id."),
+        arg(&TaskArgs::background, "background",
+            "Return now; the report arrives later."),
+        arg(&TaskArgs::stop, "stop", "Stop the running session_id."),
         arg(&TaskArgs::display_description, "display_description",
             "UI label."),
     });
@@ -270,13 +273,20 @@ void register_task_tool(Shells& sh, const std::shared_ptr<SubagentRunner>& runne
         spec->schema(),
         EffectSet{Effect::ReadFs, Effect::Net},
         spec_body(spec, [runner](const Call& call, const TaskArgs& a) -> mcp::cap::Result {
+            if (a.stop && a.session_id.empty())
+                return mcp::cap::Result::error("task: `stop` needs the session_id to stop.");
+            if (!a.stop && a.prompt.empty())
+                return mcp::cap::Result::error("task: `prompt` is required.");
             if (auto reason = runner->unavailable_reason(call); !reason.empty())
                 return mcp::cap::Result::error("task: " + std::move(reason));
             SubagentRequest req;
-            req.prompt     = a.prompt;
-            req.agent_type = a.agent_type;
-            req.session_id = a.session_id;
-            req.model      = a.model;
+            req.prompt      = a.prompt;
+            req.agent_type  = a.agent_type;
+            req.session_id  = a.session_id;
+            req.model       = a.model;
+            req.background  = a.background;
+            req.stop        = a.stop;
+            req.description = a.display_description;
             bool is_error = false;
             std::string report = runner->run(call, req, is_error);
             return is_error ? mcp::cap::Result::error(report)

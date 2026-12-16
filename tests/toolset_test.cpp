@@ -113,10 +113,12 @@ public:
 class FakeRunner : public SubagentRunner {
 public:
     bool ok = true;
+    SubagentRequest last;
     std::string unavailable_reason(const Call&) const override {
         return ok ? std::string{} : "test backend is offline";
     }
     std::string run(const Call&, const SubagentRequest& r, bool& is_error) override {
+        last = r;
         is_error = false; return "report for: " + r.prompt;
     }
 };
@@ -358,6 +360,21 @@ TEST_CASE("toolset") {
 
         auto rtask = call(*p2, "task", {{"prompt","investigate"}});
         check(!rtask.is_error && rtask.text.find("report for: investigate") != std::string::npos, "task ran");
+        // Background + steering + stop reach the host as flags (#156).
+        auto rbg = call(*p2, "task", {{"prompt","long job"}, {"background", true},
+                                      {"display_description", "Long job"}});
+        check(!rbg.is_error && runner->last.background && !runner->last.stop
+                  && runner->last.description == "Long job",
+              "task passes background and its label to the host");
+        auto rstop = call(*p2, "task", {{"session_id","sa-1"}, {"stop", true}});
+        check(!rstop.is_error && runner->last.stop && runner->last.session_id == "sa-1",
+              "task stop needs no prompt and reaches the host");
+        auto rstop2 = call(*p2, "task", {{"stop", true}});
+        check(rstop2.is_error && rstop2.text.find("session_id") != std::string::npos,
+              "task stop without a session_id is refused");
+        auto rnone = call(*p2, "task", mcp::Json::object());
+        check(rnone.is_error && rnone.text.find("`prompt` is required") != std::string::npos,
+              "task without a prompt is refused");
         runner->ok = false;
         auto rtask2 = call(*p2, "task", {{"prompt","x"}});
         check(rtask2.is_error, "task refuses when unavailable");

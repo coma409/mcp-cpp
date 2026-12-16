@@ -216,6 +216,13 @@ struct SubagentRequest {
     // host's configured choice for this agent type. A resumed run keeps its
     // model, so the host rejects model together with session_id.
     std::string model;
+    // Start the run and return at once with its id; the host delivers the
+    // report later. A host that can't deliver one runs it attached instead.
+    bool background = false;
+    // Stop the running session_id instead of starting or steering it.
+    bool stop = false;
+    // The call's UI label (display_description), for the host's agent list.
+    std::string description;
 };
 
 class SubagentRunner {
@@ -227,7 +234,9 @@ public:
     [[nodiscard]] bool available(const Call& call) const { return unavailable_reason(call).empty(); }
     // Run a subagent to completion and return its condensed report. On
     // failure returns the error text and sets `is_error`. `call` is the task
-    // tool call (its progress sink, cancel, host data).
+    // tool call (its progress sink, cancel, host data). A host that supports
+    // it also handles `background`, `stop`, and a session_id that names a
+    // RUNNING subagent (the prompt is then a message to it).
     [[nodiscard]] virtual std::string
         run(const Call& call, const SubagentRequest&, bool& is_error) = 0;
     // Host-defined EXTRA agent types beyond the built-in five (user-authored
