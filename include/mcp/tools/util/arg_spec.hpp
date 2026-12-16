@@ -157,11 +157,11 @@ public:
             // trailing "" or a stray null shouldn't become an argument).
             if (v->is_array()) {
                 for (const auto& e : *v)
-                    if (e.is_string() && !e.get_ref<const std::string&>().empty())
-                        dst.push_back(e.get<std::string>());
+                    if (e.is_string() && !e.template get_ref<const std::string&>().empty())
+                        dst.push_back(e.template get<std::string>());
             } else if (v->is_string()) {
-                if (!v->get_ref<const std::string&>().empty())
-                    dst.push_back(v->get<std::string>());   // one value where a list was expected
+                if (!v->template get_ref<const std::string&>().empty())
+                    dst.push_back(v->template get<std::string>());   // one value where a list was expected
             }
             if (required_ && dst.empty()) return missing();
             return std::nullopt;
@@ -175,7 +175,7 @@ public:
             // Models sometimes send an array/object as a JSON string
             // ("edits": "[{...}]"). Parse it, like zed does.
             if (v->is_string()) {
-                const auto& s = v->get_ref<const std::string&>();
+                const auto& s = v->template get_ref<const std::string&>();
                 const auto first = s.find_first_not_of(" \t\r\n");
                 if (first != std::string::npos && (s[first] == '[' || s[first] == '{')) {
                     auto parsed = nlohmann::json::parse(s, nullptr, /*allow_exceptions=*/false);
