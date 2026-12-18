@@ -703,11 +703,17 @@ ExecResult run_bash(const BashArgs& a, CallExec& exec, JobObserver* observer = n
     }
     if (r.truncated)
         out << "\n\n[output truncated at " << kCaptureCap << " bytes]";
-    // A wrong-code-page read is itself VALID UTF-8, so to_valid_utf8 cannot
-    // catch it (Get-Content on a BOM-less UTF-8 file under PowerShell 5.1 is
-    // the classic). Same detector jx-assistant uses; the hint names both ways
-    // out instead of letting the model build on garbled text.
-    if (util::looks_mojibake(r.output))
+    // Normalise BEFORE the check. The session path (the default soft-timeout
+    // path) returns raw pipe bytes -- only the blocking run normalises at its
+    // exit -- so on Chinese Windows r.output here can still be GBK bytes,
+    // which are not valid UTF-8 and whose mojibake samples therefore never
+    // match. Normalising first sees the same text the model will get: GBK
+    // turns into proper Chinese (already VALID UTF-8, so to_valid_utf8 alone
+    // cannot catch a wrong-code-page read such as Get-Content on a BOM-less
+    // UTF-8 file under PowerShell 5.1 -- the classic). Same detector
+    // jx-assistant uses; the hint names both ways out instead of letting the
+    // model build on garbled text.
+    if (util::looks_mojibake(util::to_valid_utf8(r.output)))
         out << "\n\n[encoding: the output looks like text decoded with the wrong "
                "code page (UTF-8 read as GBK, or the reverse). The read tool "
                "decodes UTF-8 / GBK / UTF-16 files itself; in PowerShell 5.1 pass "
