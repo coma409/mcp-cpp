@@ -1,5 +1,6 @@
 #include <mcp/tools/util/fs_helpers.hpp>
 #include <mcp/tools/util/glob.hpp>
+#include <mcp/tools/util/text_encoding.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -501,7 +502,10 @@ bool is_binary_file(const FileSystem& files, const fs::path& p) {
     // binary file". Return `false` so the caller's real read runs and
     // surfaces the actual open error instead of masking it.
     if (!head) return false;
-    return head->find('\0') != std::string::npos;
+    // UTF-16 text is full of NUL bytes (the high byte of every ASCII code
+    // unit) but is text, not binary: read/edit/grep decode it. Only NULs
+    // that are not UTF-16 make a file binary.
+    return util::looks_binary_bytes(*head);
 }
 
 // Identify an image file by its MAGIC BYTES (never the extension — a model may

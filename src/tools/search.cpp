@@ -11,6 +11,7 @@
 
 #include <mcp/tools/util/arg_reader.hpp>
 #include <mcp/tools/util/fs_helpers.hpp>
+#include <mcp/tools/util/text_encoding.hpp>
 #include <mcp/tools/util/glob.hpp>
 #include <mcp/tools/util/utf8.hpp>
 #include <mcp/tools/util/error.hpp>
@@ -1247,6 +1248,9 @@ ExecResult run_ripgrep(const GrepArgs& a, CallExec& exec) {
         auto breadcrumb_for = [&](int match_line) -> std::string {
             if (!body_loaded) {
                 file_body = util::read_file(exec.call().fs(), fs::path{f.path});
+                if (const auto enc = util::detect_text_encoding(file_body);
+                    enc && *enc != util::TextEncoding::Utf8)
+                    file_body = util::decode_text(file_body, *enc);
                 body_loaded = true;
             }
             if (file_body.empty()) return {};
@@ -1402,8 +1406,15 @@ ExecResult run_builtin(const Call& call, const GrepArgs& a) {
             try {
                 std::string content = util::read_file(call.fs(), path);
                 if (content.empty()) continue;
-                auto head = std::min<std::size_t>(content.size(), 4096);
-                if (std::memchr(content.data(), '\0', head)) continue;
+                // Decode UTF-16 / legacy GBK-ANSI to UTF-8 so a UTF-8 pattern
+                // matches the text the file actually holds. Binary files
+                // (NULs that are not UTF-16) are skipped as before.
+                if (const auto enc = util::detect_text_encoding(content)) {
+                    if (*enc != util::TextEncoding::Utf8)
+                        content = util::decode_text(content, *enc);
+                } else {
+                    continue;
+                }
 
                 std::vector<std::size_t> offsets;
                 if (literal) {
@@ -1646,7 +1657,14 @@ ExecResult run_grep(const Call& call, const GrepArgs& a, Exec* exec) {
     // force that path (ripgrep's --json gives only ±C fixed context).
     std::optional<CallExec> ce;
     if (exec) ce.emplace(*exec, call);
-    const bool use_builtin = a.block || masked_inside || !ce
+    // ripgrep searches raw UTF-8 bytes; a non-ASCII pattern (e.g. a Chinese
+    // word) cannot match a GBK or UTF-16 file there, and rg has no per-file
+    // encoding switch. The builtin scanner decodes each file first, so route
+    // those patterns to it.
+    bool non_ascii_pattern = false;
+    for (const unsigned char c : a.pattern)
+        if (c >= 0x80) { non_ascii_pattern = true; break; }
+    const bool use_builtin = a.block || masked_inside || !ce || non_ascii_pattern
                              || detect_backend(call, *ce) != Backend::Ripgrep;
     auto r = use_builtin ? run_builtin(call, gated) : run_ripgrep(gated, *ce);
     if (r.has_value()) r->text = util::to_valid_utf8(std::move(r->text));

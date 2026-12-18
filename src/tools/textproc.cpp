@@ -28,6 +28,7 @@
 #include <mcp/tools/util/regex_guard.hpp>
 #include <mcp/tools/util/fs_helpers.hpp>
 #include <mcp/tools/util/glob.hpp>
+#include <mcp/tools/util/text_encoding.hpp>
 #include <mcp/tools/util/arg_reader.hpp>
 #include <mcp/tools/util/utf8.hpp>
 
@@ -48,6 +49,16 @@ namespace {
 
 namespace fs = std::filesystem;
 using util::ToolError;
+
+// Decode a text file's bytes to UTF-8 for matching (UTF-16 / legacy GBK-ANSI
+// → UTF-8); false when the file is binary. UTF-8 passes through with no copy.
+bool decode_for_scan(std::string& content) {
+    const auto enc = util::detect_text_encoding(content);
+    if (!enc) return false;
+    if (*enc == util::TextEncoding::Utf8) return true;
+    content = util::decode_text(content, *enc);
+    return true;
+}
 using util::ExecResult;
 using util::ToolOutput;
 using json = nlohmann::json;
@@ -381,8 +392,7 @@ ExecResult run_extract(const Call& call, const ExtractArgs& a) {
             std::string content;
             try { content = util::read_file(call.fs(), files[i]); } catch (...) { continue; }
             if (content.empty()) continue;
-            auto head = std::min<std::size_t>(content.size(), 4096);
-            if (std::memchr(content.data(), '\0', head)) continue;
+            if (!decode_for_scan(content)) continue;
 
             auto& out = per_file[i];
             try {
@@ -577,8 +587,7 @@ ExecResult run_aggregate(const Call& call, const AggregateArgs& a) {
             std::string content;
             try { content = util::read_file(call.fs(), files[i]); } catch (...) { continue; }
             if (content.empty()) continue;
-            auto head = std::min<std::size_t>(content.size(), 4096);
-            if (std::memchr(content.data(), '\0', head)) continue;
+            if (!decode_for_scan(content)) continue;
             std::string rp = rel_path(files[i], root);
 
             auto emit = [&](const std::string& key, std::string_view line) {
@@ -751,19 +760,29 @@ ExecResult run_replace(const Call& call, const ReplaceArgs& a) {
         return ToolOutput{empty_scan_note(root, a.file_glob), std::nullopt};
 
     struct Change { std::string path; int hits; std::string before_line, after_line; int line; };
+    struct WriteJob {
+        fs::path path;
+        std::string orig_utf8;   // UTF-8 view (for the diff card)
+        std::string upd_utf8;
+        std::string bytes;       // what goes on disk, in the file's own encoding
+    };
     std::vector<Change> changes;
     std::vector<mcp::tools::FileChange> file_changes;  // for diff-review (apply only)
     long long total_hits = 0;
     int files_changed = 0;
-    std::vector<std::pair<fs::path,std::string>> writes;  // path → new content
-    std::vector<std::string> originals;                   // parallel to writes
+    std::vector<WriteJob> writes;
+    int skipped_lossy = 0;
 
     for (const auto& f : files) {
         std::string content;
         try { content = util::read_file(call.fs(), f); } catch (...) { continue; }
         if (content.empty()) continue;
-        auto head = std::min<std::size_t>(content.size(), 4096);
-        if (std::memchr(content.data(), '\0', head)) continue;
+        // Match against the UTF-8 view: a UTF-8 pattern must find a GBK or
+        // UTF-16 file's text, and the file is re-encoded on write so it stays
+        // in its own encoding.
+        const auto enc = util::detect_text_encoding(content);
+        if (!enc) continue;
+        if (*enc != util::TextEncoding::Utf8) content = util::decode_text(content, *enc);
 
         std::string updated;
         int hits = 0;
@@ -784,6 +803,15 @@ ExecResult run_replace(const Call& call, const ReplaceArgs& a) {
                 "too many matches (>" + std::to_string(kMaxReplaceHits) +
                 ") — narrow with `glob` or a more specific `find`"));
 
+        std::string bytes;
+        if (*enc == util::TextEncoding::Utf8) {
+            bytes = updated;
+        } else {
+            bool lossy = false;
+            bytes = util::encode_text(updated, *enc, &lossy);
+            if (lossy) { ++skipped_lossy; continue; }   // keep the file intact
+        }
+
         total_hits += hits; ++files_changed;
 
         // Grab the first changed line for the preview.
@@ -797,12 +825,17 @@ ExecResult run_replace(const Call& call, const ReplaceArgs& a) {
             ? std::regex_replace(before, *re, a.replacement)
             : literal_replace(before, a.find, a.replacement).first;
         changes.push_back({rel_path(f, root), hits, before, after, ln});
-        originals.push_back(content);
-        writes.emplace_back(f, std::move(updated));
+        writes.push_back({f, std::move(content), std::move(updated), std::move(bytes)});
     }
 
-    if (files_changed == 0)
-        return ToolOutput{"No matches for `" + a.find + "`.", std::nullopt};
+    if (files_changed == 0) {
+        std::string msg = "No matches for `" + a.find + "`.";
+        if (skipped_lossy > 0)
+            msg += " (" + std::to_string(skipped_lossy) +
+                   " file(s) had matches, but the replacement cannot be represented in "
+                   "their legacy code page, so they were left unchanged.)";
+        return ToolOutput{std::move(msg), std::nullopt};
+    }
 
     std::ostringstream out;
     out << (a.apply ? "Applied " : "DRY RUN \xe2\x80\x94 would replace ")
@@ -823,16 +856,18 @@ ExecResult run_replace(const Call& call, const ReplaceArgs& a) {
         if ((std::size_t)out.tellp() >= kMaxOutputBytes) { out << "[preview capped]\n"; break; }
     }
 
+    if (skipped_lossy > 0)
+        out << "Skipped " << skipped_lossy
+            << " file(s) whose legacy encoding cannot represent the replacement.\n";
     if (a.apply) {
         int written = 0;
-        for (std::size_t i = 0; i < writes.size(); ++i) {
-            auto& [p, content] = writes[i];
-            auto err = util::write_file(call.fs(), p, content);
+        for (auto& job : writes) {
+            auto err = util::write_file(call.fs(), job.path, job.bytes);
             if (!err.empty()) continue;
             ++written;
-            // Queue this file for diff-review: original → written content.
+            // Queue this file for diff-review: UTF-8 before → after.
             file_changes.push_back(
-                make_change(rel_path(p, root), originals[i], content));
+                make_change(rel_path(job.path, root), job.orig_utf8, job.upd_utf8));
         }
         out << "\nWrote " << written << " file" << (written==1?"":"s") << ".";
     } else {
@@ -896,8 +931,7 @@ ExecResult run_read_filter(const Call& call, const ReadFilterArgs& a) {
     try { content = util::read_file(call.fs(), p); } catch (...) {
         return std::unexpected(ToolError::io("could not read " + p.string()));
     }
-    auto head = std::min<std::size_t>(content.size(), 4096);
-    if (std::memchr(content.data(), '\0', head))
+    if (!decode_for_scan(content))
         return std::unexpected(ToolError::binary(p.string()));
 
     // Split into lines.

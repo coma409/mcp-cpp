@@ -231,6 +231,18 @@ std::vector<WebSearchService> make_catalogue() {
     }
 
     // ── API key: stored by the host, never in a URL ────────────────────
+    // ── API key: the vendor's documented interface ─────────────────────
+    {
+        WebSearchService s;
+        s.id = "deepseek-api"; s.label = "DeepSeek API key"; s.needs_key = true;
+        s.signup = "https://platform.deepseek.com/api_keys";
+        s.note = "DeepSeek's own search endpoint. Answers with summary "
+                 "snippets; ask web_fetch for the full page.";
+        s.max_count = 50;
+        // No dials: the endpoint takes query + count only. `need_content` is
+        // fixed false -- full page text is web_fetch's job.
+        c.push_back(std::move(s));
+    }
     {
         WebSearchService s;
         s.id = "brave-api"; s.label = "Brave API key"; s.needs_key = true;
@@ -661,6 +673,19 @@ HttpRequest req_exa(const WebSearchQuery& q, std::string_view key) {
                      {{"x-api-key", std::string{key}}});
 }
 
+// DeepSeek. [D] POST /v1/tools/search ; Authorization: Bearer ; query, count,
+// need_content. `results` rows carry title/url/summary. The endpoint has no
+// domain-exclusion parameter, so the user's list is folded into the query as
+// `-site:` terms -- DeepSeek's own documented way to drop a host.
+HttpRequest req_deepseek(const WebSearchQuery& q, std::string_view key) {
+    std::string text = q.text;
+    for (const auto& d : q.exclude)
+        if (!d.empty()) text += " -site:" + d;
+    json b = {{"query", text}, {"count", q.count}, {"need_content", false}};
+    return json_post("https://api.deepseek.com/v1/tools/search", b,
+                     {{"authorization", "Bearer " + std::string{key}}});
+}
+
 // Serper. [D] POST /search ; X-API-KEY ; q, num, gl, hl, tbs, autocorrect.
 HttpRequest req_serper(const WebSearchQuery& q, std::string_view key) {
     json b = {{"q", q.text}, {"num", q.count}};
@@ -914,6 +939,7 @@ HttpRequest build_web_search_request(const WebSearchService& svc,
     if (id == "firecrawl-free") return req_firecrawl(q, {});
     if (id == "firecrawl-api")  return req_firecrawl(q, key);
     if (id == "brave-api")      return req_brave_api(q, key);
+    if (id == "deepseek-api")   return req_deepseek(q, key);
     if (id == "exa-api")        return req_exa(q, key);
     if (id == "serper-api")     return req_serper(q, key);
     if (id == "serply-api")     return req_serply(q, key);
@@ -1035,6 +1061,12 @@ JsonHits parse_json_hits(std::string_view service_id, std::string_view body,
     } else if (service_id == "perplexity-api") {
         out.hits = collect(*need(field(j, "results")), "url", "title",
                            {"snippet"}, count);
+    } else if (service_id == "deepseek-api") {
+        // `results` is absent when nothing matched, same shape as Perplexity.
+        // summary is the snippet; older/other deployments say snippet or
+        // content, so all three are accepted and the first non-empty wins.
+        out.hits = collect(*need(field(j, "results")), "url", "title",
+                           {"summary", "snippet", "content"}, count);
     } else if (service_id == "brave-api") {
         // `web` is absent when there are no web results.
         out.hits = collect(field(field(j, "web"), "results"), "url", "title",

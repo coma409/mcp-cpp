@@ -10,10 +10,12 @@
 
 #include <mcp/tools/util/arg_reader.hpp>
 #include <mcp/tools/util/fs_helpers.hpp>
+#include <mcp/tools/util/text_encoding.hpp>
 #include <mcp/tools/util/utf8.hpp>
 #include <mcp/tools/util/error.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdint>
 #include <expected>
@@ -474,6 +476,30 @@ ExecResult run_read(const Call& call, const ReadArgs& a) {
     }
     auto content = util::read_file(*a.path);
 
+    // Decode to UTF-8 for viewing: UTF-16 and legacy GBK/ANSI files are text,
+    // and the model should see the characters, not their code-page bytes (or
+    // a NUL-riddled binary refusal). The raw bytes still identify the file
+    // for staleness/hash bookkeeping, and edit/write encode back to the
+    // original encoding, so reading never changes what is on disk.
+    const std::uintmax_t raw_size = static_cast<std::uintmax_t>(content.size());
+    const std::uint64_t  raw_hash = util::cheap_content_hash(content);
+    std::string encoding_note;
+    if (const auto df = util::decode_file_text(content)) {
+        if (df->converted) {
+            if (df->encoding != util::TextEncoding::Utf8Bom) {
+                encoding_note = std::format(
+                    "(encoding: {} \u2014 decoded to UTF-8 for reading; "
+                    "edit and write keep this encoding)\n",
+                    util::text_encoding_label(df->encoding));
+            }
+            content = df->text;
+        }
+    } else {
+        // is_binary_file() already refused NUL-bearing non-UTF-16 files that
+        // the head check saw; a NUL past the first 512 bytes is still caught
+        // by the emit loop's own check below.
+    }
+
     // symbol=: resolve to the defining line + enclosing block, then read just
     // that range — no `sed`, no line arithmetic. Overrides offset/limit.
     int eff_offset = a.offset;
@@ -662,9 +688,7 @@ ExecResult run_read(const Call& call, const ReadArgs& a) {
                 });
             }
         }
-        record_seen(call, p, current_mtime,
-                               static_cast<std::uintmax_t>(content.size()),
-                               util::cheap_content_hash(content));
+        record_seen(call, p, current_mtime, raw_size, raw_hash);
         return ToolOutput{std::move(out), std::nullopt};
     }
     std::string out;
@@ -797,6 +821,7 @@ ExecResult run_read(const Call& call, const ReadArgs& a) {
                 "spot.)\n", avg_line, total_lines);
         }
     }
+    if (!encoding_note.empty()) heads_up = encoding_note + heads_up;
     if (!heads_up.empty()) out = heads_up + out;
     if (!symbol_header.empty()) out = symbol_header + out;
     if (current_mtime.time_since_epoch().count() != 0) {
@@ -822,16 +847,14 @@ ExecResult run_read(const Call& call, const ReadArgs& a) {
             // lines asked for.
             ReadCacheEntry entry = a.symbol.empty()
                 ? ReadCacheEntry{current_mtime, a.offset, a.limit, total_lines, out,
-                                 static_cast<std::uintmax_t>(content.size())}
+                                 raw_size}
                 : ReadCacheEntry{current_mtime, 1, 1, 0, {}, 0};
             call.with([&](ToolState& st) {
                 st.reads[{call.reader, canon.string()}] = std::move(entry);
             });
         }
     }
-    record_seen(call, p, current_mtime,
-                           static_cast<std::uintmax_t>(content.size()),
-                           util::cheap_content_hash(content));
+    record_seen(call, p, current_mtime, raw_size, raw_hash);
     return ToolOutput{std::move(out), std::nullopt};
 }
 
@@ -956,31 +979,121 @@ ExecResult run_write(const Call& call, const WriteArgs& a) {
             "with the intended merged content.\n\n";
     }
     // Overwriting keeps the file's conventions, like edit does: a CRLF file
-    // stays CRLF and a BOM stays put, so a whole-file rewrite isn't a diff
-    // on every line.
-    std::string content_buf;
-    std::string_view content = a.content;
+    // stays CRLF, a BOM stays put, and a non-UTF-8 file (GBK/ANSI or UTF-16)
+    // keeps its encoding — a whole-file rewrite isn't a diff on every line
+    // and must not silently change how the program that reads the file sees
+    // it. If the new content cannot be represented in the old code page, the
+    // file is saved as UTF-8 and the result says so up front.
+    // Windows scripts get what the shell they run under needs: a UTF-8 BOM
+    // for a non-ASCII .ps1 (PowerShell 5.1 reads BOM-less UTF-8 as ANSI),
+    // CRLF + a code-page switch for a non-ASCII .cmd/.bat (cmd.exe cannot
+    // parse LF endings, a BOM, or UTF-8 under a 936 console).
+    constexpr std::string_view kBom = "\xEF\xBB\xBF";
+    const std::string ext = [&] {
+        std::string e = p.extension().string();
+        for (auto& c : e) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return e;
+    }();
+    const bool is_ps1   = ext == ".ps1" || ext == ".psm1" || ext == ".psd1";
+    const bool is_batch = ext == ".cmd" || ext == ".bat";
+
+    std::string text = a.content;
+    if (std::string_view{text}.starts_with(kBom)) text.erase(0, kBom.size());
+
+    std::optional<util::TextEncoding> orig_enc;
+    bool want_crlf = is_batch;   // cmd.exe cannot parse LF-only batch files
     if (exists && !original.empty()) {
-        constexpr std::string_view kBom = "\xEF\xBB\xBF";
-        const auto nl = original.find('\n');
-        const bool crlf = nl != std::string::npos && nl > 0 && original[nl - 1] == '\r';
-        const bool bom = original.starts_with(kBom) && !content.starts_with(kBom);
-        if (crlf || bom) {
-            if (bom) content_buf.append(kBom);
-            for (std::size_t i = 0; i < content.size(); ++i) {
-                if (crlf && content[i] == '\n' && (i == 0 || content[i - 1] != '\r'))
-                    content_buf.push_back('\r');
-                content_buf.push_back(content[i]);
-            }
-            content = content_buf;
+        orig_enc = util::detect_text_encoding(original);
+        if (orig_enc) {
+            const std::string od = util::decode_text(original, *orig_enc);
+            const auto nl = od.find('\n');
+            if (!is_batch)
+                want_crlf = nl != std::string::npos && nl > 0 && od[nl - 1] == '\r';
         }
     }
+    if (want_crlf) {
+        std::string crlf;
+        crlf.reserve(text.size() + text.size() / 40);
+        for (std::size_t i = 0; i < text.size(); ++i) {
+            if (text[i] == '\n' && (i == 0 || text[i - 1] != '\r')) crlf.push_back('\r');
+            crlf.push_back(text[i]);
+        }
+        text = std::move(crlf);
+    }
+
+    util::TextEncoding out_enc = util::TextEncoding::Utf8;
+    std::string notes;        // appended to the success line
+    std::string enc_warning;  // prefixed when the encoding had to change
+    if (orig_enc) {
+        switch (*orig_enc) {
+            case util::TextEncoding::Utf16Le:
+            case util::TextEncoding::Utf16Be:
+                if (is_batch) {
+                    enc_warning = "\xe2\x9a\xa0  this .cmd/.bat was UTF-16; cmd.exe cannot "
+                                  "run it that way, so it was saved as UTF-8 (with "
+                                  "@chcp 65001>nul if it has non-ASCII text).\n\n";
+                } else {
+                    out_enc = *orig_enc;
+                    notes += " [kept " + util::text_encoding_label(*orig_enc) + " encoding]";
+                }
+                break;
+            case util::TextEncoding::Utf8Bom:
+                if (!is_batch) out_enc = util::TextEncoding::Utf8Bom;
+                break;
+            case util::TextEncoding::LegacyAnsi: {
+                bool lossy = false;
+                (void)util::encode_text(text, util::TextEncoding::LegacyAnsi, &lossy);
+                if (!lossy) {
+                    out_enc = util::TextEncoding::LegacyAnsi;
+                    notes += " [kept " + util::text_encoding_label(*orig_enc) + " encoding]";
+                } else {
+                    enc_warning = "\xe2\x9a\xa0  this file was " +
+                                  util::text_encoding_label(*orig_enc) +
+                                  " but the new content has characters that code page "
+                                  "cannot represent, so it is now UTF-8.\n\n";
+                }
+                break;
+            }
+            default: break;
+        }
+    }
+    // Script conventions only apply to UTF-8 output; a legacy ANSI script
+    // already runs under its own code page.
+    if ((is_ps1 || is_batch)
+        && (out_enc == util::TextEncoding::Utf8 || out_enc == util::TextEncoding::Utf8Bom)) {
+        util::ScriptRules sr;
+        text = util::apply_windows_script_rules(p.string(), std::move(text), &sr);
+        if (sr.ps1_needs_bom) {
+            out_enc = util::TextEncoding::Utf8Bom;
+            notes += " [UTF-8 with BOM \xe2\x80\x94 PowerShell 5.1 reads a BOM-less "
+                     "UTF-8 .ps1 as ANSI]";
+        }
+        if (sr.chcp_added)
+            notes += " [CRLF; added @chcp 65001>nul for the UTF-8 batch script]";
+        else if (sr.crlf_normalized)
+            notes += " [CRLF line endings]";
+    }
+    const std::string content_buf = util::encode_text(text, out_enc);
+    const std::string_view content = content_buf;
     if (exists && !original.empty() && original == content)
         return ToolOutput{"File already matches content — no changes written.",
                           std::nullopt};
+    // The diff shown to the user is UTF-8 text even when the bytes on disk
+    // are UTF-16 or GBK.
+    std::string before_diff = original;
+    std::string after_diff;
+    if (orig_enc
+        && (*orig_enc == util::TextEncoding::LegacyAnsi
+            || *orig_enc == util::TextEncoding::Utf16Le
+            || *orig_enc == util::TextEncoding::Utf16Be)) {
+        before_diff = util::decode_text(original, *orig_enc);
+        after_diff = text;
+    } else {
+        after_diff = content_buf;
+    }
     FileChange change;
     if (!exists || (!original.empty() && original_size <= kMaxWriteBytes))
-        change = make_change(a.path->string(), original, std::string{content});
+        change = make_change(a.path->string(), before_diff, std::move(after_diff));
     else
         change.path = a.path->string();
     if (auto err = util::write_file(*a.path, content); !err.empty())
@@ -990,16 +1103,15 @@ ExecResult run_write(const Call& call, const WriteArgs& a) {
         auto new_mtime = call.fs().stat(p).mtime;
         if (!mt_ec) {
             record_written(call, p, new_mtime,
-                                   static_cast<std::uintmax_t>(content.size()),
-                                   util::cheap_content_hash(content));
+                                   static_cast<std::uintmax_t>(content_buf.size()),
+                                   util::cheap_content_hash(content_buf));
         }
     }
-    std::string prefix;
-    if (!staleness_warning.empty()) prefix += staleness_warning;
-    auto msg = std::format("{}{} {} ({}+ {}-){}",
-                           prefix, exists ? "Overwrote" : "Created",
+    auto msg = std::format("{}{}{} {} ({}+ {}-){}{}",
+                           staleness_warning, enc_warning,
+                           exists ? "Overwrote" : "Created",
                            a.path->string(), change.added, change.removed,
-                           a.coercion_note);
+                           a.coercion_note, notes);
     // Teaching nudge (never blocks — the write already succeeded): when a
     // model OVERWRITES a substantial existing file but only changed a small
     // fraction of its lines, `edit` would have been the better call — it

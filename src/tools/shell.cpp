@@ -703,6 +703,16 @@ ExecResult run_bash(const BashArgs& a, CallExec& exec, JobObserver* observer = n
     }
     if (r.truncated)
         out << "\n\n[output truncated at " << kCaptureCap << " bytes]";
+    // A wrong-code-page read is itself VALID UTF-8, so to_valid_utf8 cannot
+    // catch it (Get-Content on a BOM-less UTF-8 file under PowerShell 5.1 is
+    // the classic). Same detector jx-assistant uses; the hint names both ways
+    // out instead of letting the model build on garbled text.
+    if (util::looks_mojibake(r.output))
+        out << "\n\n[encoding: the output looks like text decoded with the wrong "
+               "code page (UTF-8 read as GBK, or the reverse). The read tool "
+               "decodes UTF-8 / GBK / UTF-16 files itself; in PowerShell 5.1 pass "
+               "-Encoding UTF8 for a UTF-8 file or -Encoding Default for a "
+               "GBK/ANSI one.]";
     if (elapsed_ms >= 500)
         out << "\n\n[elapsed: "
             << (elapsed_ms < 10000

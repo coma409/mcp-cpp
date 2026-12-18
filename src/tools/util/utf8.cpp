@@ -103,19 +103,97 @@ std::size_t safe_utf8_cut(std::string_view s, std::size_t max_bytes) noexcept {
     return cut;
 }
 
+namespace {
+
+// Length of the incomplete UTF-8 sequence that ends `s` (0 = none): a lead
+// byte plus fewer continuation bytes than its width. A capture cut at a byte
+// cap ends exactly like this; trimming it keeps the last line from falling
+// into the per-line code-page fallback below, which would re-decode the WHOLE
+// line as GBK and turn its Chinese into mojibake. Same rule as jx-assistant's
+// trimIncompleteUTF8Tail: only act when what remains is valid UTF-8.
+std::size_t incomplete_utf8_tail(std::string_view s) noexcept {
+    std::size_t i = s.size();
+    std::size_t cont = 0;
+    while (i > 0 && cont < 3 && (static_cast<unsigned char>(s[i - 1]) & 0xC0) == 0x80) {
+        --i;
+        ++cont;
+    }
+    if (i == 0) return 0;
+    const unsigned char lead = static_cast<unsigned char>(s[i - 1]);
+    std::size_t need = 0;
+    if ((lead & 0xE0) == 0xC0)      need = 2;
+    else if ((lead & 0xF0) == 0xE0) need = 3;
+    else if ((lead & 0xF8) == 0xF0) need = 4;
+    else return 0;
+    const std::size_t have = s.size() - (i - 1);
+    return have < need ? have : 0;
+}
+
+} // namespace
+
 std::string to_valid_utf8(std::string s) {
     if (is_valid_utf8(s)) return s;
+    // A byte-capped capture ends mid-character: drop the incomplete tail when
+    // that leaves valid UTF-8, BEFORE any code-page fallback sees the bytes.
+    if (const std::size_t cut = incomplete_utf8_tail(s); cut != 0
+        && is_valid_utf8(std::string_view{s}.substr(0, s.size() - cut)))
+        s.resize(s.size() - cut);
+    if (is_valid_utf8(s)) return s;
 #ifdef _WIN32
-    if (UINT cp = ::GetConsoleOutputCP(); cp != 0 && cp != CP_UTF8) {
-        auto converted = windows_cp_to_utf8(s, cp);
-        if (!converted.empty() && is_valid_utf8(converted)) return converted;
+    // Per-line retry, not per-capture: mixed output is normal on Chinese
+    // Windows (a UTF-8 file and a GBK file read in one command, cmd's OEM
+    // error text after a UTF-8 echo). One code page for the whole block
+    // corrupts the part that was already correct. Must stay in sync with
+    // xibe's src/tool/util/utf8.cpp.
+    const UINT console_cp = ::GetConsoleOutputCP();
+    std::string out;
+    out.reserve(s.size());
+    for (std::size_t i = 0; i < s.size();) {
+        const std::size_t nl  = s.find('\n', i);
+        const std::size_t end = (nl == std::string::npos) ? s.size() : nl + 1;
+        std::string_view line{s.data() + i, end - i};
+        // The final line of a mixed capture can carry the same cut tail; the
+        // whole-buffer check above only fires when everything else was valid.
+        if (end == s.size() && !is_valid_utf8(line)) {
+            if (const std::size_t cut = incomplete_utf8_tail(line);
+                cut != 0 && is_valid_utf8(line.substr(0, line.size() - cut)))
+                line.remove_suffix(cut);
+        }
+        if (is_valid_utf8(line)) {
+            out.append(line);
+        } else {
+            std::string converted;
+            if (console_cp != 0 && console_cp != CP_UTF8)
+                converted = windows_cp_to_utf8(line, console_cp);
+            if (converted.empty() || !is_valid_utf8(converted))
+                converted = windows_cp_to_utf8(line, CP_ACP);
+            if (!converted.empty() && is_valid_utf8(converted))
+                out += converted;
+            else
+                out += sanitize_utf8(line);
+        }
+        i = end;
     }
-    {
-        auto converted = windows_cp_to_utf8(s, CP_ACP);
-        if (!converted.empty() && is_valid_utf8(converted)) return converted;
-    }
-#endif
+    return out;
+#else
     return sanitize_utf8(s);
+#endif
+}
+
+bool looks_mojibake(std::string_view s) noexcept {
+    if (s.find("\xEF\xBF\xBD") != std::string_view::npos) return true;   // U+FFFD
+    // Every character in the sample is a 3-byte CJK ideograph (see the
+    // header); two hits out of 24 is the same threshold jx-assistant ships —
+    // one stray character in a quotation is not enough to flag.
+    static constexpr std::string_view kSample =
+        "\xE9\x8A\x86\xE9\x94\x9B\xE9\x88\xA5\xE9\x8D\x9C\xE9\x96\xBF\xE9\x91\xB4\xE5\xA8\xB4\xE9\x8F\x82"
+        "\xE7\xBB\x8B\xE7\xBC\x82\xE9\x8D\x90\xE9\x91\xBB\xE9\x8F\x88\xE5\xAE\xB8\xE7\x92\x81\xE9\x8F\x84"
+        "\xE9\x8D\x9A\xE7\x80\xB9\xE9\x8E\xB4\xE7\xBC\x81\xE9\x8D\x92\xE9\x8F\x83\xE9\x8D\x99\xE9\x94\x9F";
+    int hits = 0;
+    for (std::size_t i = 0; i + 3 <= kSample.size(); i += 3)
+        if (s.find(kSample.substr(i, 3)) != std::string_view::npos && ++hits >= 2)
+            return true;
+    return false;
 }
 
 std::string clip_line(std::string_view line, std::size_t focus, std::size_t max_bytes) {

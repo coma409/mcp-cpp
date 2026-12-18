@@ -12,8 +12,19 @@ namespace mcp::tools::util {
 
 [[nodiscard]] bool is_valid_utf8(std::string_view s) noexcept;
 [[nodiscard]] std::string sanitize_utf8(std::string_view s);
+// Valid UTF-8 out of whatever a child wrote. A capture cut at a byte cap can
+// end mid-character: the incomplete tail is dropped (when the rest is valid
+// UTF-8) before the per-line code-page fallback, so a truncated Chinese line
+// is not re-decoded as GBK.
 [[nodiscard]] std::string to_valid_utf8(std::string s);
 [[nodiscard]] std::size_t safe_utf8_cut(std::string_view s, std::size_t max_bytes) noexcept;
+
+// True when `s` reads as mojibake: it holds U+FFFD, or two or more of the
+// high-frequency characters a UTF-8 -> GBK mis-decode produces ("涓枃" for
+// "中文"). A mis-decode is itself valid UTF-8, so to_valid_utf8 cannot see
+// it; the shell tool uses this to warn the model instead of letting it build
+// on garbled text.
+[[nodiscard]] bool looks_mojibake(std::string_view s) noexcept;
 
 // Apply terminal line-discipline to captured subprocess output so raw
 // control bytes can never reach a UI cell grid or the model:

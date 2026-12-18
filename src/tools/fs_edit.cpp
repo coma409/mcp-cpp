@@ -14,6 +14,7 @@
 #include <mcp/tools/util/arg_reader.hpp>
 #include <mcp/tools/util/fs_helpers.hpp>
 #include <mcp/tools/util/fuzzy_match.hpp>
+#include <mcp/tools/util/text_encoding.hpp>
 #include <mcp/tools/util/find_bytes.hpp>
 #include <mcp/tools/util/error.hpp>
 
@@ -82,6 +83,18 @@ void minimal_splice(std::string& buf,
     const std::size_t cut_begin = region_pos + pre;
     const std::size_t cut_len   = region_len - pre - suf;
     buf.replace(cut_begin, cut_len, repl.data() + pre, repl.size() - pre - suf);
+}
+
+// A character the file's legacy code page cannot represent used to be
+// written as '?' (WideCharToMultiByte's default char) with only a trailing
+// note — by then the character is gone for good. Same rule as jx-assistant:
+// REFUSE the write, leave the file untouched, and say which code point is at
+// fault and how to save it as UTF-8 instead.
+std::string unencodable_detail(util::TextEncoding enc, char32_t cp) {
+    return std::format(
+        "the new text contains '{}' (U+{:04X}), which {} cannot represent",
+        util::utf8_from_codepoint(cp), static_cast<unsigned>(cp),
+        util::text_encoding_label(enc));
 }
 
 struct OneEdit {
@@ -951,16 +964,26 @@ ExecResult run_edit(const Call& call, const EditArgs& a) {
             "file exceeded the 1 MiB edit cap while being opened/read; edit "
             "was aborted without applying changes. Re-read the target and use "
             "a streaming transformation or split it into smaller files."));
-    if (original.find('\0') != std::string::npos)
+    // Detect the encoding and decode to UTF-8 for matching. UTF-16 text is
+    // full of NUL bytes (every ASCII code unit has a zero high byte) but is
+    // text; only NULs that are not UTF-16 (or a UTF-32 BOM) mean binary. The
+    // write-back re-encodes to the original encoding, so editing a GBK or
+    // UTF-16 file leaves it in that encoding for the program that owns it.
+    const auto enc_opt = util::detect_text_encoding(original);
+    if (!enc_opt)
         return std::unexpected(ToolError::binary(
             "refusing to edit binary file: " + a.path->string()
             + " (the bounded read contains NUL bytes)."));
+    util::TextEncoding encoding = *enc_opt;
     // A leading UTF-8 BOM is not part of any old_text: strip it before
     // matching and restore it on write.
     std::string bom;
-    if (std::string_view(original).starts_with(kBom)) {
-        bom = std::string(kBom);
+    if (encoding == util::TextEncoding::Utf8Bom) {
+        bom.assign(kBom);
         original.erase(0, kBom.size());
+        encoding = util::TextEncoding::Utf8;
+    } else if (encoding != util::TextEncoding::Utf8) {
+        original = util::decode_text(original, encoding);
     }
     std::string updated  = original;
 
@@ -1174,7 +1197,18 @@ ExecResult run_edit(const Call& call, const EditArgs& a) {
     }
     // The bytes going to disk, built ONCE and reused for the write, the
     // seen-hash and the FileChange (it used to be rebuilt three times).
-    std::string on_disk = bom.empty() ? updated : bom + updated;
+    bool lossy_encode = false;
+    std::string on_disk;
+    if (encoding == util::TextEncoding::Utf8)
+        on_disk = bom.empty() ? updated : bom + updated;
+    else {
+        if (const char32_t cp = util::first_unencodable(updated, encoding))
+            return std::unexpected(ToolError::invalid_args(
+                unencodable_detail(encoding, cp) +
+                ". Nothing was written — save the file as UTF-8 with the write "
+                "tool, or remove that character."));
+        on_disk = util::encode_text(updated, encoding, &lossy_encode);
+    }
     if (auto werr = util::write_file(*a.path, on_disk); !werr.empty())
         return std::unexpected(ToolError::io(werr));
     {
@@ -1269,9 +1303,23 @@ ExecResult run_edit(const Call& call, const EditArgs& a) {
         }
     }
 
+    if (encoding != util::TextEncoding::Utf8) {
+        msg << "\n\n[file encoding: " << util::text_encoding_label(encoding)
+            << " kept]";
+        if (lossy_encode)
+            msg << "\n\xe2\x9a\xa0 some characters in new_text cannot be represented in "
+                << util::text_encoding_label(encoding)
+                << " and were written as '?' \xe2\x80\x94 re-check the edited lines.";
+    }
+
     // Carry the FileChange (before/after + counts) to the host diff-review UI.
-    // The counts come from the diff already computed above.
-    FileChange change = make_change(a.path->string(), bom + original, std::move(on_disk),
+    // The counts come from the diff already computed above. before/after are
+    // the UTF-8 view (BOM included when present), never raw UTF-16/GBK bytes,
+    // so the diff card renders readable text.
+    const std::string before_text = bom + original;
+    const std::string after_text  = (encoding == util::TextEncoding::Utf8)
+                                        ? (bom + updated) : updated;
+    FileChange change = make_change(a.path->string(), before_text, after_text,
                                     d.added, d.removed);
     return ToolOutput{msg.str(), std::move(change)};
 }
@@ -1537,9 +1585,18 @@ apply_hunks(std::string file, std::vector<Hunk> hunks, std::string_view disp,
     return HunksApplied{bom + updated, std::move(matches)};
 }
 
+// A file loaded for patching: its decoded UTF-8 text (BOM stripped) plus the
+// original encoding so the write-back lands in the same encoding.
+struct PatchText {
+    std::string raw;       // bytes as read from disk (rollback)
+    std::string text;      // UTF-8, no BOM
+    std::string bom;       // UTF-8 BOM when the file has one
+    util::TextEncoding encoding = util::TextEncoding::Utf8;
+};
+
 // Validate + read an existing file for patching (same checks for single- and
 // multi-file mode).
-std::expected<std::string, ToolError>
+std::expected<PatchText, ToolError>
 load_for_patch(const Call& call, const util::WorkspacePath& wp) {
     const auto& p = wp.path();
     const auto st = call.fs().stat(p);
@@ -1558,14 +1615,23 @@ load_for_patch(const Call& call, const util::WorkspacePath& wp) {
     if (util::is_binary_file(call.fs(), p))
         return std::unexpected(ToolError::binary(
             "refusing to patch binary file: " + wp.string()));
-    std::string original;
-    try { original = util::read_file(call.fs(), p); }
+    PatchText pt;
+    try { pt.raw = util::read_file(call.fs(), p); }
     catch (...) { return std::unexpected(ToolError::io(
         "cannot read " + wp.string())); }
-    if (original.find('\0') != std::string::npos)
+    const auto enc_opt = util::detect_text_encoding(pt.raw);
+    if (!enc_opt)
         return std::unexpected(ToolError::binary(
             "refusing to patch binary file: " + wp.string()));
-    return original;
+    pt.encoding = *enc_opt;
+    if (pt.encoding == util::TextEncoding::Utf8Bom) {
+        pt.bom.assign(kBom);
+        pt.text = pt.raw.substr(kBom.size());
+        pt.encoding = util::TextEncoding::Utf8;
+    } else {
+        pt.text = util::decode_text(pt.raw, pt.encoding);
+    }
+    return pt;
 }
 
 std::expected<std::vector<Hunk>, ToolError> parse_hunks_checked(std::string_view patch) {
@@ -1606,7 +1672,8 @@ ExecResult run_apply_patch(const Call& call, const ApplyPatchArgs& a) {
     const auto& p = a.path->path();
     auto orig_r = load_for_patch(call, *a.path);
     if (!orig_r) return std::unexpected(std::move(orig_r.error()));
-    const std::string original = std::move(*orig_r);
+    const PatchText orig = std::move(*orig_r);
+    const std::string& original = orig.text;
     auto hunks_r = parse_hunks_checked(a.patch);
     if (!hunks_r) return std::unexpected(std::move(hunks_r.error()));
     const auto& hunks = *hunks_r;
@@ -1627,12 +1694,26 @@ ExecResult run_apply_patch(const Call& call, const ApplyPatchArgs& a) {
             "already matches the patched state.", std::nullopt};
 
     auto d = diff::compute(a.path->string(), original, updated);
-    if (auto werr = util::write_file(*a.path, updated); !werr.empty())
+    // Write back in the file's own encoding (UTF-8 with its BOM when that was
+    // what it had; GBK/ANSI or UTF-16 re-encoded from the edited UTF-8).
+    bool lossy_encode = false;
+    std::string on_disk;
+    if (orig.encoding == util::TextEncoding::Utf8)
+        on_disk = orig.bom.empty() ? updated : orig.bom + updated;
+    else {
+        if (const char32_t cp = util::first_unencodable(updated, orig.encoding))
+            return std::unexpected(ToolError::invalid_args(
+                unencodable_detail(orig.encoding, cp) +
+                ". Nothing was written — save the file as UTF-8 with the write "
+                "tool, or remove that character."));
+        on_disk = util::encode_text(updated, orig.encoding, &lossy_encode);
+    }
+    if (auto werr = util::write_file(*a.path, on_disk); !werr.empty())
         return std::unexpected(ToolError::io(werr));
     { std::error_code mt; auto nm = call.fs().stat(p).mtime;
       if (!mt) record_written(call, p, nm,
-                   static_cast<std::uintmax_t>(updated.size()),
-                   util::cheap_content_hash(updated)); }
+                   static_cast<std::uintmax_t>(on_disk.size()),
+                   util::cheap_content_hash(on_disk)); }
 
     std::string unified = diff::render_unified(d);
     // Live line locator: first changed line of each hunk (skip leading context).
@@ -1672,8 +1753,19 @@ ExecResult run_apply_patch(const Call& call, const ApplyPatchArgs& a) {
         << (hunks.size()==1?"":"s") << where << "):\n\n```diff\n" << unified;
     if (unified.empty() || unified.back() != '\n') msg << "\n";
     msg << "```" << render_matches(res->matches);
+    if (orig.encoding != util::TextEncoding::Utf8) {
+        msg << "\n\n[file encoding: " << util::text_encoding_label(orig.encoding)
+            << " kept]";
+        if (lossy_encode)
+            msg << "\n\xe2\x9a\xa0 some characters cannot be represented in "
+                << util::text_encoding_label(orig.encoding)
+                << " and were written as '?' \xe2\x80\x94 re-check the patched lines.";
+    }
 
-    FileChange change = make_change(a.path->string(), original, updated);
+    const std::string before_text = orig.bom + original;
+    const std::string after_text  = (orig.encoding == util::TextEncoding::Utf8)
+                                        ? orig.bom + updated : updated;
+    FileChange change = make_change(a.path->string(), before_text, after_text);
     return ToolOutput{msg.str(), std::move(change)};
 }
 
@@ -1778,7 +1870,11 @@ ExecResult run_apply_patch_multi(const Call& call, const ApplyPatchArgs& a) {
         FileOp op;
         util::WorkspacePath src, dst;
         bool existed = false;
-        std::string original, updated;
+        std::string bom;                  // UTF-8 BOM when the source has one
+        util::TextEncoding encoding = util::TextEncoding::Utf8;
+        std::string original, updated;    // UTF-8 text (BOM stripped), for diffs
+        std::string original_raw;         // bytes on disk (rollback)
+        std::string updated_raw;          // bytes to write (original encoding)
         std::vector<HunkMatch> matches;
     };
     std::vector<Planned> plan;
@@ -1795,11 +1891,22 @@ ExecResult run_apply_patch_multi(const Call& call, const ApplyPatchArgs& a) {
             if (call.fs().stat(src->path()).exists)
                 return fail(op.path, ToolError::invalid_args("file already exists; use Update."));
             pl.updated = op.body;
+            // New script files get the same Windows conventions as `write`.
+            if (util::is_powershell_script_path(op.path)
+                || util::is_batch_script_path(op.path)) {
+                util::ScriptRules sr;
+                pl.updated = util::apply_windows_script_rules(op.path, std::move(pl.updated), &sr);
+                if (sr.ps1_needs_bom) pl.encoding = util::TextEncoding::Utf8Bom;
+            }
+            pl.updated_raw = util::encode_text(pl.updated, pl.encoding);
         } else {
             auto orig = load_for_patch(call, *src);
             if (!orig) return fail(op.path, orig.error());
             pl.existed = true;
-            pl.original = *orig;
+            pl.bom = orig->bom;
+            pl.encoding = orig->encoding;
+            pl.original = std::move(orig->text);
+            pl.original_raw = std::move(orig->raw);
             if (op.kind == FileOp::Update && op.body.find("\n-") == std::string::npos
                 && op.body.find("\n+") == std::string::npos) {
                 pl.updated = pl.original;      // pure move
@@ -1812,6 +1919,17 @@ ExecResult run_apply_patch_multi(const Call& call, const ApplyPatchArgs& a) {
                 pl.updated = std::move(res->updated);
                 pl.matches = std::move(res->matches);
             }
+            bool lossy = false;
+            if (pl.encoding == util::TextEncoding::Utf8)
+                pl.updated_raw = pl.bom.empty() ? pl.updated : pl.bom + pl.updated;
+            else {
+                if (const char32_t cp = util::first_unencodable(pl.updated, pl.encoding))
+                    return fail(op.path, ToolError::invalid_args(
+                        unencodable_detail(pl.encoding, cp) +
+                        " — save the file as UTF-8 with the write tool, or remove "
+                        "that character."));
+                pl.updated_raw = util::encode_text(pl.updated, pl.encoding, &lossy);
+            }
         }
         plan.push_back(std::move(pl));
     }
@@ -1823,7 +1941,7 @@ ExecResult run_apply_patch_multi(const Call& call, const ApplyPatchArgs& a) {
             const auto& pl = plan[*it];
             std::error_code ec;
             if (pl.op.kind == FileOp::Add) { call.fs().remove(pl.src.path(), ec); continue; }
-            (void)util::write_file(pl.src, pl.original);
+            (void)util::write_file(pl.src, pl.original_raw);
             if (pl.dst.path() != pl.src.path()) call.fs().remove(pl.dst.path(), ec);
         }
     };
@@ -1835,7 +1953,7 @@ ExecResult run_apply_patch_multi(const Call& call, const ApplyPatchArgs& a) {
             call.fs().remove(pl.src.path(), ec);
             if (ec) werr = ec.message();
         } else {
-            werr = util::write_file(pl.dst, pl.updated);
+            werr = util::write_file(pl.dst, pl.updated_raw);
             if (werr.empty() && pl.dst.path() != pl.src.path()) {
                 std::error_code ec;
                 call.fs().remove(pl.src.path(), ec);
@@ -1851,8 +1969,8 @@ ExecResult run_apply_patch_multi(const Call& call, const ApplyPatchArgs& a) {
         if (pl.op.kind != FileOp::Delete) {
             const auto& q = pl.dst.path();
             record_written(call, q, call.fs().stat(q).mtime,
-                        static_cast<std::uintmax_t>(pl.updated.size()),
-                        util::cheap_content_hash(pl.updated));
+                        static_cast<std::uintmax_t>(pl.updated_raw.size()),
+                        util::cheap_content_hash(pl.updated_raw));
         }
     }
 
@@ -1865,7 +1983,10 @@ ExecResult run_apply_patch_multi(const Call& call, const ApplyPatchArgs& a) {
                          : pl.dst.path() != pl.src.path() ? "Moved" : "Updated";
         sum << verb << " " << pl.src.string();
         if (pl.dst.path() != pl.src.path()) sum << " -> " << shown;
-        sum << " (+" << d.added << " -" << d.removed << ")\n";
+        sum << " (+" << d.added << " -" << d.removed << ")";
+        if (pl.op.kind != FileOp::Add && pl.encoding != util::TextEncoding::Utf8)
+            sum << " [kept " << util::text_encoding_label(pl.encoding) << " encoding]";
+        sum << "\n";
         std::string u = diff::render_unified(d);
         if (!u.empty()) {
             diffs << "\n```diff\n" << u;
